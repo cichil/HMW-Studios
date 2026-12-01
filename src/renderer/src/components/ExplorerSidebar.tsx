@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowLeftRight,
   ChevronDown,
   ChevronRight,
   ClipboardPaste,
@@ -8,14 +9,20 @@ import {
   CloudUpload,
   Columns2,
   Copy,
+  CornerDownRight,
   FileCode2,
   FilePlus2,
   Folder,
+  FolderKanban,
   FolderOpen,
   FolderPlus,
   GitCompare,
+  Maximize2,
+  Minimize2,
   Pencil,
+  Plus,
   RefreshCw,
+  Rows2,
   Scissors,
   Server,
   Shield,
@@ -58,6 +65,12 @@ type ExplorerClipboardItem =
 
 export const ExplorerSidebar: React.FC = () => {
   const {
+    projects,
+    activeProjectId,
+    setProjectModalOpen,
+    openWorkspaceFolder,
+    explorerViewMode,
+    setExplorerViewMode,
     workspacePath,
     fileTree,
     expandedDirs,
@@ -72,6 +85,7 @@ export const ExplorerSidebar: React.FC = () => {
     activeTabId,
     connections,
     selectedConnectionId,
+    selectConnection,
     remoteSubPath,
     remoteEntries,
     remoteLoading,
@@ -79,6 +93,7 @@ export const ExplorerSidebar: React.FC = () => {
     remoteConnectionError,
     browseRemoteDir,
     openConnectionModal,
+    setSyncModalOpen,
     setServerMonitorOpen,
     setSecondaryTab,
     showToast
@@ -97,6 +112,18 @@ export const ExplorerSidebar: React.FC = () => {
 
   // Remote Browser states
   const [remoteExpanded, setRemoteExpanded] = useState(true);
+  const [jumpingRemotePath, setJumpingRemotePath] = useState(false);
+  const [jumpPathInput, setJumpPathInput] = useState('');
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [localSplitPct, setLocalSplitPct] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('hmw.explorerSplitPct'));
+      if (Number.isFinite(saved) && saved >= 20 && saved <= 80) return saved;
+    } catch {
+      // ignore
+    }
+    return 46;
+  });
   const [creatingRemote, setCreatingRemote] = useState<{
     kind: 'file' | 'folder';
     baseSubPath: string;
@@ -934,265 +961,559 @@ export const ExplorerSidebar: React.FC = () => {
   };
 
   const remoteBreadcrumbSegments = remoteSubPath.split('/').filter(Boolean);
+  const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
+
+  const showLocalPane = explorerViewMode === 'split' || explorerViewMode === 'local';
+  const showRemotePane = explorerViewMode === 'split' || explorerViewMode === 'remote';
+  const isRemoteBodyOpen = explorerViewMode === 'remote' || remoteExpanded;
+
+  const handleStartVerticalSplitDrag = (e: React.MouseEvent): void => {
+    e.preventDefault();
+    const box = containerRef.current?.getBoundingClientRect();
+    if (!box || box.height < 120) return;
+    let latestPct = localSplitPct;
+    const onMove = (ev: MouseEvent): void => {
+      const relY = ev.clientY - box.top;
+      latestPct = Math.min(78, Math.max(22, Math.round((relY / box.height) * 100)));
+      setLocalSplitPct(latestPct);
+    };
+    const onUp = (): void => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      try {
+        window.localStorage.setItem('hmw.explorerSplitPct', String(latestPct));
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-      {/* ---------------- TOP PANE: LOCAL APP EXPLORER ---------------- */}
-      <div className="sidebar-header">
-        <span>App Explorer (Lokal)</span>
-        {workspacePath && (
-          <div style={{ display: 'flex', gap: 3 }}>
-            <button
-              className="btn-ghost"
-              style={{ border: 'none', padding: 3 }}
-              title="File Lokal Baru"
-              onClick={() => {
-                setCreatingLocal({ kind: 'file', parentDir: workspacePath });
-                setNewLocalName('');
-              }}
-            >
-              <FilePlus2 size={14} />
-            </button>
-            <button
-              className="btn-ghost"
-              style={{ border: 'none', padding: 3 }}
-              title="Folder Lokal Baru"
-              onClick={() => {
-                setCreatingLocal({ kind: 'folder', parentDir: workspacePath });
-                setNewLocalName('');
-              }}
-            >
-              <FolderPlus size={14} />
-            </button>
-            <button
-              className="btn-ghost"
-              style={{ border: 'none', padding: 3 }}
-              title="Segarkan Pohon File Lokal"
-              onClick={() => void refreshTree()}
-            >
-              <RefreshCw size={13} />
-            </button>
-          </div>
-        )}
-      </div>
-
-      {creatingLocal && (
-        <form
-          onSubmit={(e) => void handleCreateLocalSubmit(e)}
+    <div
+      ref={containerRef}
+      style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}
+    >
+      {/* ---------------- QUICK MODE SWITCHER BAR (SPLIT / LOKAL / REMOTE) ---------------- */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '1fr 1fr 1.15fr',
+          gap: 3,
+          padding: '5px 7px',
+          background: 'var(--bg-app)',
+          borderBottom: '1px solid var(--border-subtle)',
+          flexShrink: 0
+        }}
+      >
+        <button
+          type="button"
+          className={explorerViewMode === 'split' ? 'btn btn-accent' : 'btn-ghost'}
           style={{
-            padding: 8,
-            borderBottom: '1px solid var(--border-subtle)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 5
-          }}
-        >
-          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-            Buat {creatingLocal.kind === 'folder' ? 'Folder' : 'File'} Lokal di:{' '}
-            <code>
-              {workspacePath && creatingLocal.parentDir !== workspacePath
-                ? creatingLocal.parentDir.slice(workspacePath.length)
-                : '/'}
-            </code>
-          </div>
-          <div style={{ display: 'flex', gap: 6 }}>
-            <input
-              autoFocus
-              value={newLocalName}
-              onChange={(e) => setNewLocalName(e.target.value)}
-              placeholder={
-                creatingLocal.kind === 'file' ? 'contoh: index.php' : 'contoh: assets'
-              }
-              style={{ flex: 1 }}
-            />
-            <button type="submit" className="btn btn-accent">
-              Buat
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                setCreatingLocal(null);
-                setNewLocalName('');
-              }}
-            >
-              ✕
-            </button>
-          </div>
-        </form>
-      )}
-
-      {fileClipboard && (
-        <div
-          style={{
-            padding: '5px 8px',
-            background: 'rgba(56, 189, 248, 0.1)',
-            borderBottom: '1px solid rgba(56, 189, 248, 0.35)',
+            justifyContent: 'center',
+            padding: '3px 6px',
             fontSize: 11,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 6
+            fontWeight: 700,
+            borderRadius: 5
           }}
+          onClick={() => setExplorerViewMode('split')}
+          title="Tampilkan Folder Lokal (Atas) & Remote Browser SFTP (Bawah) sekaligus"
         >
-          <span
-            style={{
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              color: '#7dd3fc',
-              fontWeight: 600
-            }}
-            title={`${fileClipboard.mode === 'cut' ? 'Cut' : 'Copy'}: ${fileClipboard.name}`}
-          >
-            {fileClipboard.mode === 'cut' ? '✂' : '📋'}{' '}
-            {fileClipboard.sourceKind === 'local'
-              ? `[Lokal] ${fileClipboard.name}`
-              : `[${fileClipboard.connectionName}] ${fileClipboard.name}`}
-          </span>
-          <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
-            {workspacePath && (
-              <button
-                type="button"
-                className="btn"
-                style={{ padding: '1px 6px', fontSize: 10.5 }}
-                title="Tempel (Paste) ke folder Lokal terpilih"
-                onClick={() => void handlePasteToLocalDir()}
-              >
-                → Lokal
-              </button>
-            )}
-            {activeConn && (
-              <button
-                type="button"
-                className="btn"
-                style={{ padding: '1px 6px', fontSize: 10.5 }}
-                title="Tempel (Paste) ke folder Remote saat ini"
-                onClick={() => void handlePasteToRemoteDir()}
-              >
-                → Remote
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn-ghost"
-              style={{ border: 'none', padding: 2 }}
-              title="Kosongkan Clipboard"
-              onClick={() => setFileClipboard(null)}
-            >
-              <X size={12} />
-            </button>
-          </div>
-        </div>
-      )}
-
-      <div
-        className="sidebar-scroll"
-        tabIndex={0}
-        style={{ flex: 1.15, outline: 'none' }}
-        onKeyDown={handleLocalPaneKeyDown}
-        onClick={(e) => {
-          if (e.target === e.currentTarget) {
-            setSelectedLocalNode(null);
-            e.currentTarget.focus({ preventScroll: true });
-          }
-        }}
-        onContextMenu={(e) => {
-          if (!workspacePath) return;
-          e.preventDefault();
-          setContextMenu(null);
-          setLocalContextMenu({ x: e.clientX, y: e.clientY, node: null });
-        }}
-      >
-        {!workspacePath ? (
-          <div style={{ padding: 14, color: 'var(--text-muted)', lineHeight: 1.55 }}>
-            Belum ada folder proyek terbuka. Klik <strong>Buka Proyek</strong> atau{' '}
-            <strong>Proyek Demo</strong> di bilah atas.
-          </div>
-        ) : fileTree.length === 0 ? (
-          <div style={{ padding: 14, color: 'var(--text-muted)' }}>Folder proyek kosong.</div>
-        ) : (
-          fileTree.map((node) => renderNode(node, 0))
-        )}
+          <Rows2 size={12} />
+          <span>Split</span>
+        </button>
+        <button
+          type="button"
+          className={explorerViewMode === 'local' ? 'btn btn-accent' : 'btn-ghost'}
+          style={{
+            justifyContent: 'center',
+            padding: '3px 6px',
+            fontSize: 11,
+            fontWeight: 700,
+            borderRadius: 5
+          }}
+          onClick={() => setExplorerViewMode('local')}
+          title="Fokus Layar Penuh pada Folder Lokal"
+        >
+          <FolderOpen size={12} />
+          <span>Lokal</span>
+        </button>
+        <button
+          type="button"
+          className={explorerViewMode === 'remote' ? 'btn btn-accent' : 'btn-ghost'}
+          style={{
+            justifyContent: 'center',
+            padding: '3px 6px',
+            fontSize: 11,
+            fontWeight: 700,
+            borderRadius: 5
+          }}
+          onClick={() => {
+            setRemoteExpanded(true);
+            setExplorerViewMode('remote');
+          }}
+          title="Fokus Layar Penuh pada Remote Browser (SFTP / FTPS)"
+        >
+          <Server size={12} />
+          <span>Remote ({connections.length})</span>
+        </button>
       </div>
 
-      {/* ---------------- BOTTOM PANE: REMOTE SERVER BROWSER ---------------- */}
-      <div
-        className="sidebar-header"
-        style={{ borderTop: '1px solid var(--border-subtle)', cursor: 'pointer' }}
-        onClick={() => setRemoteExpanded(!remoteExpanded)}
-      >
-        <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          {remoteExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          <Server size={13} color="var(--accent)" />
-          <span>Remote Browser</span>
-          {activeConn?.isProduction && (
+      {/* ---------------- TOP PANE: LOCAL APP EXPLORER ---------------- */}
+      {showLocalPane && (
+        <>
+          <div className="sidebar-header">
             <span
               style={{
-                fontSize: 9,
-                fontWeight: 800,
-                padding: '1px 5px',
-                borderRadius: 4,
-                background: 'rgba(239, 68, 68, 0.2)',
-                border: '1px solid rgba(239, 68, 68, 0.5)',
-                color: '#fca5a5'
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                minWidth: 0
               }}
-              title="Server ini ditandai sebagai Server PRODUKSI"
+              title={workspacePath || 'App Explorer (Lokal)'}
             >
-              PROD
+              {workspacePath
+                ? `📁 ${workspacePath.split(/[/\\]/).filter(Boolean).pop() || 'Lokal'}`
+                : 'App Explorer (Lokal)'}
             </span>
-          )}
-        </span>
-        {activeConn && (
-          <div
-            style={{ display: 'flex', gap: 3 }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              className="btn-ghost"
-              style={{ border: 'none', padding: 3 }}
-              title="Monitor Kesehatan Server SSH (CPU/RAM/Disk), Crontab & DB Processlist"
-              onClick={() => setServerMonitorOpen(true)}
-            >
-              <Activity size={13} color="#34d399" />
-            </button>
-            <button
-              className="btn-ghost"
-              style={{ border: 'none', padding: 3 }}
-              title={`Edit Konfigurasi Koneksi "${activeConn.name}"`}
-              onClick={() => openConnectionModal(activeConn)}
-            >
-              <Pencil size={13} />
-            </button>
-            <button
-              className="btn-ghost"
-              style={{ border: 'none', padding: 3 }}
-              title={`Buat File Baru di Server (/${remoteSubPath})`}
-              onClick={() => startCreateRemote('file', remoteSubPath)}
-            >
-              <FilePlus2 size={14} />
-            </button>
-            <button
-              className="btn-ghost"
-              style={{ border: 'none', padding: 3 }}
-              title={`Buat Folder Baru di Server (/${remoteSubPath})`}
-              onClick={() => startCreateRemote('folder', remoteSubPath)}
-            >
-              <FolderPlus size={14} />
-            </button>
-            <button
-              className="btn-ghost"
-              style={{ border: 'none', padding: 3 }}
-              title="Muat Ulang Direktori Server"
-              onClick={() => void browseRemoteDir(remoteSubPath)}
-            >
-              <RefreshCw size={13} />
-            </button>
+            <div style={{ display: 'flex', gap: 2, flexShrink: 0 }}>
+              <button
+                className="btn-ghost"
+                style={{ border: 'none', padding: 3 }}
+                title="Buka / Ganti Folder Lokal..."
+                onClick={() => void openWorkspaceFolder()}
+              >
+                <FolderOpen size={13.5} color="#38bdf8" />
+              </button>
+              <button
+                className="btn-ghost"
+                style={{ border: 'none', padding: 3 }}
+                title="Ganti / Kelola Proyek Tersimpan..."
+                onClick={() => setProjectModalOpen(true)}
+              >
+                <FolderKanban size={13.5} color="var(--accent)" />
+              </button>
+              {workspacePath && (
+                <>
+                  <button
+                    className="btn-ghost"
+                    style={{ border: 'none', padding: 3 }}
+                    title="File Lokal Baru"
+                    onClick={() => {
+                      setCreatingLocal({ kind: 'file', parentDir: workspacePath });
+                      setNewLocalName('');
+                    }}
+                  >
+                    <FilePlus2 size={14} />
+                  </button>
+                  <button
+                    className="btn-ghost"
+                    style={{ border: 'none', padding: 3 }}
+                    title="Folder Lokal Baru"
+                    onClick={() => {
+                      setCreatingLocal({ kind: 'folder', parentDir: workspacePath });
+                      setNewLocalName('');
+                    }}
+                  >
+                    <FolderPlus size={14} />
+                  </button>
+                  <button
+                    className="btn-ghost"
+                    style={{ border: 'none', padding: 3 }}
+                    title="Segarkan Pohon File Lokal"
+                    onClick={() => void refreshTree()}
+                  >
+                    <RefreshCw size={13} />
+                  </button>
+                </>
+              )}
+            </div>
           </div>
-        )}
-      </div>
 
-      {remoteExpanded && creatingRemote && activeConn && (
+          {creatingLocal && (
+            <form
+              onSubmit={(e) => void handleCreateLocalSubmit(e)}
+              style={{
+                padding: 8,
+                borderBottom: '1px solid var(--border-subtle)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 5
+              }}
+            >
+              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                Buat {creatingLocal.kind === 'folder' ? 'Folder' : 'File'} Lokal di:{' '}
+                <code>
+                  {workspacePath && creatingLocal.parentDir !== workspacePath
+                    ? creatingLocal.parentDir.slice(workspacePath.length)
+                    : '/'}
+                </code>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input
+                  autoFocus
+                  value={newLocalName}
+                  onChange={(e) => setNewLocalName(e.target.value)}
+                  placeholder={
+                    creatingLocal.kind === 'file' ? 'contoh: index.php' : 'contoh: assets'
+                  }
+                  style={{ flex: 1 }}
+                />
+                <button type="submit" className="btn btn-accent">
+                  Buat
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setCreatingLocal(null);
+                    setNewLocalName('');
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+            </form>
+          )}
+
+          {fileClipboard && (
+            <div
+              style={{
+                padding: '5px 8px',
+                background: 'rgba(56, 189, 248, 0.1)',
+                borderBottom: '1px solid rgba(56, 189, 248, 0.35)',
+                fontSize: 11,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 6
+              }}
+            >
+              <span
+                style={{
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  color: '#7dd3fc',
+                  fontWeight: 600
+                }}
+                title={`${fileClipboard.mode === 'cut' ? 'Cut' : 'Copy'}: ${fileClipboard.name}`}
+              >
+                {fileClipboard.mode === 'cut' ? '✂' : '📋'}{' '}
+                {fileClipboard.sourceKind === 'local'
+                  ? `[Lokal] ${fileClipboard.name}`
+                  : `[${fileClipboard.connectionName}] ${fileClipboard.name}`}
+              </span>
+              <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                {workspacePath && (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '1px 6px', fontSize: 10.5 }}
+                    title="Tempel (Paste) ke folder Lokal terpilih"
+                    onClick={() => void handlePasteToLocalDir()}
+                  >
+                    → Lokal
+                  </button>
+                )}
+                {activeConn && (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '1px 6px', fontSize: 10.5 }}
+                    title="Tempel (Paste) ke folder Remote saat ini"
+                    onClick={() => void handlePasteToRemoteDir()}
+                  >
+                    → Remote
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  style={{ border: 'none', padding: 2 }}
+                  title="Kosongkan Clipboard"
+                  onClick={() => setFileClipboard(null)}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div
+            className="sidebar-scroll"
+            tabIndex={0}
+            style={{
+              flex:
+                explorerViewMode === 'local'
+                  ? 1
+                  : isRemoteBodyOpen
+                    ? `0 0 calc(${localSplitPct}% - 34px)`
+                    : 1,
+              minHeight: 70,
+              outline: 'none'
+            }}
+            onKeyDown={handleLocalPaneKeyDown}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                setSelectedLocalNode(null);
+                e.currentTarget.focus({ preventScroll: true });
+              }
+            }}
+            onContextMenu={(e) => {
+              if (!workspacePath) return;
+              e.preventDefault();
+              setContextMenu(null);
+              setLocalContextMenu({ x: e.clientX, y: e.clientY, node: null });
+            }}
+          >
+            {!workspacePath ? (
+              <div
+                style={{
+                  padding: 12,
+                  color: 'var(--text-muted)',
+                  lineHeight: 1.5,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6
+                }}
+              >
+                <div style={{ fontSize: 11.5 }}>
+                  {activeProject
+                    ? `Proyek "${activeProject.name}" berjalan dalam mode Remote tanpa folder lokal.`
+                    : 'Belum ada folder lokal yang dibuka.'}
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-accent"
+                    style={{ fontSize: 11, padding: '4px 9px' }}
+                    onClick={() => void openWorkspaceFolder()}
+                  >
+                    <FolderOpen size={12.5} />
+                    <span>Buka Folder Lokal</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ fontSize: 11, padding: '4px 9px' }}
+                    onClick={() => setProjectModalOpen(true)}
+                  >
+                    <FolderKanban size={12.5} />
+                    <span>Pilih Proyek ({projects.length})</span>
+                  </button>
+                  {explorerViewMode === 'split' && (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ fontSize: 11, padding: '4px 9px' }}
+                      onClick={() => setExplorerViewMode('remote')}
+                    >
+                      <Server size={12.5} color="#38bdf8" />
+                      <span>Fokus Remote SFTP</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : fileTree.length === 0 ? (
+              <div style={{ padding: 14, color: 'var(--text-muted)' }}>Folder proyek kosong.</div>
+            ) : (
+              fileTree.map((node) => renderNode(node, 0))
+            )}
+          </div>
+        </>
+      )}
+
+      {/* Vertical Drag Splitter between Local & Remote when in Split Mode */}
+      {explorerViewMode === 'split' && isRemoteBodyOpen && (
+        <div
+          onMouseDown={handleStartVerticalSplitDrag}
+          onDoubleClick={() => {
+            setLocalSplitPct(46);
+            try {
+              window.localStorage.setItem('hmw.explorerSplitPct', '46');
+            } catch {
+              // ignore
+            }
+          }}
+          title="Seret naik/turun untuk mengatur tinggi Lokal vs Remote Browser (Klik 2x untuk reset)"
+          style={{
+            height: 5,
+            cursor: 'row-resize',
+            background: 'var(--border-subtle)',
+            flexShrink: 0
+          }}
+        />
+      )}
+
+      {/* ---------------- BOTTOM PANE: REMOTE SERVER BROWSER ---------------- */}
+      {showRemotePane && (
+        <>
+          <div
+            className="sidebar-header"
+            style={{
+              borderTop: explorerViewMode === 'split' ? '1px solid var(--border-subtle)' : 'none',
+              cursor: explorerViewMode === 'split' ? 'pointer' : 'default'
+            }}
+            onClick={() => {
+              if (explorerViewMode === 'split') setRemoteExpanded(!remoteExpanded);
+            }}
+          >
+            <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+              {explorerViewMode === 'split' &&
+                (remoteExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />)}
+              <Server size={13} color="var(--accent)" />
+              <span>Remote Browser</span>
+              {activeConn?.isProduction && (
+                <span
+                  style={{
+                    fontSize: 9,
+                    fontWeight: 800,
+                    padding: '1px 5px',
+                    borderRadius: 4,
+                    background: 'rgba(239, 68, 68, 0.2)',
+                    border: '1px solid rgba(239, 68, 68, 0.5)',
+                    color: '#fca5a5'
+                  }}
+                  title="Server ini ditandai sebagai Server PRODUKSI"
+                >
+                  PROD
+                </span>
+              )}
+            </span>
+            <div style={{ display: 'flex', gap: 2, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
+              <button
+                className="btn-ghost"
+                style={{ border: 'none', padding: 3 }}
+                title="Tambah Koneksi Server SFTP / FTPS Baru"
+                onClick={() => openConnectionModal(null)}
+              >
+                <Plus size={14} color="var(--accent)" />
+              </button>
+              {activeConn && (
+                <>
+                  <button
+                    className="btn-ghost"
+                    style={{ border: 'none', padding: 3 }}
+                    title="Visual Synchronizer (Bandingkan & Sinkronkan Lokal ↔ Server)"
+                    onClick={() => setSyncModalOpen(true)}
+                  >
+                    <ArrowLeftRight size={13} color="#38bdf8" />
+                  </button>
+                  <button
+                    className="btn-ghost"
+                    style={{ border: 'none', padding: 3 }}
+                    title="Monitor Kesehatan Server SSH (CPU/RAM/Disk), Crontab & DB Processlist"
+                    onClick={() => setServerMonitorOpen(true)}
+                  >
+                    <Activity size={13} color="#34d399" />
+                  </button>
+                  <button
+                    className="btn-ghost"
+                    style={{ border: 'none', padding: 3 }}
+                    title={`Edit Konfigurasi Koneksi "${activeConn.name}"`}
+                    onClick={() => openConnectionModal(activeConn)}
+                  >
+                    <Pencil size={13} />
+                  </button>
+                  <button
+                    className="btn-ghost"
+                    style={{ border: 'none', padding: 3 }}
+                    title={`Buat File Baru di Server (/${remoteSubPath})`}
+                    onClick={() => startCreateRemote('file', remoteSubPath)}
+                  >
+                    <FilePlus2 size={14} />
+                  </button>
+                  <button
+                    className="btn-ghost"
+                    style={{ border: 'none', padding: 3 }}
+                    title={`Buat Folder Baru di Server (/${remoteSubPath})`}
+                    onClick={() => startCreateRemote('folder', remoteSubPath)}
+                  >
+                    <FolderPlus size={14} />
+                  </button>
+                  <button
+                    className="btn-ghost"
+                    style={{ border: 'none', padding: 3 }}
+                    title="Muat Ulang Direktori Server"
+                    onClick={() => void browseRemoteDir(remoteSubPath)}
+                  >
+                    <RefreshCw size={13} />
+                  </button>
+                </>
+              )}
+              <button
+                className="btn-ghost"
+                style={{ border: 'none', padding: 3 }}
+                title={
+                  explorerViewMode === 'remote'
+                    ? 'Kembalikan ke Mode Split (Lokal + Remote)'
+                    : 'Perbesar Remote Browser Layar Penuh'
+                }
+                onClick={() =>
+                  setExplorerViewMode(explorerViewMode === 'remote' ? 'split' : 'remote')
+                }
+              >
+                {explorerViewMode === 'remote' ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+              </button>
+            </div>
+          </div>
+
+          {/* ALWAYS-VISIBLE 1-CLICK SFTP SERVER SELECTOR BAR */}
+          {isRemoteBodyOpen && (
+            <div
+              style={{
+                padding: '6px 8px',
+                background: 'var(--bg-app)',
+                borderBottom: '1px solid var(--border-subtle)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 5,
+                flexShrink: 0
+              }}
+            >
+              <select
+                value={selectedConnectionId ?? ''}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  void selectConnection(val ? val : null);
+                }}
+                title="Pilih / ganti server SFTP atau FTPS secara langsung"
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  fontSize: 11.5,
+                  padding: '4px 6px',
+                  fontWeight: activeConn ? 700 : 500
+                }}
+              >
+                <option value="">
+                  {connections.length === 0
+                    ? '— Belum Ada Server SFTP —'
+                    : `— Pilih Server SFTP (${connections.length}) —`}
+                </option>
+                {connections.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    [{c.protocol.toUpperCase()}] {c.name}
+                    {c.isProduction ? ' 🔴 PROD' : ''}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '3px 7px', fontSize: 11, flexShrink: 0 }}
+                title="Tambah Koneksi SFTP / FTPS Baru"
+                onClick={() => openConnectionModal(null)}
+              >
+                <Plus size={12} />
+                <span>Baru</span>
+              </button>
+            </div>
+          )}
+
+      {isRemoteBodyOpen && creatingRemote && activeConn && (
         <form
           onSubmit={(e) => void handleCreateRemoteSubmit(e)}
           style={{
@@ -1239,7 +1560,7 @@ export const ExplorerSidebar: React.FC = () => {
         </form>
       )}
 
-      {remoteExpanded && chmodTarget && activeConn && (
+      {isRemoteBodyOpen && chmodTarget && activeConn && (
         <form
           onSubmit={(e) => void handleChmodSubmit(e)}
           style={{
@@ -1295,13 +1616,14 @@ export const ExplorerSidebar: React.FC = () => {
         </form>
       )}
 
-      {remoteExpanded && (
+      {isRemoteBodyOpen && (
         <div
           className="sidebar-scroll"
           tabIndex={0}
           onKeyDown={handleRemotePaneKeyDown}
           style={{
-            flex: 1.2,
+            flex: 1,
+            minHeight: 70,
             borderTop: 'none',
             outline:
               dragOverSubPath === '__CURRENT__' ? '2px dashed #38bdf8' : 'none',
@@ -1391,17 +1713,69 @@ export const ExplorerSidebar: React.FC = () => {
                     );
                   })}
                 </div>
-                {remoteSubPath && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
                   <button
+                    type="button"
                     className="btn-ghost"
-                    style={{ padding: '1px 5px', fontSize: 11, flexShrink: 0 }}
-                    onClick={navigateRemoteUp}
-                    title="Naik satu level folder"
+                    style={{ padding: '1px 5px', fontSize: 10.5 }}
+                    onClick={() => {
+                      setJumpPathInput(remoteSubPath);
+                      setJumpingRemotePath((v) => !v);
+                    }}
+                    title="Ketik langsung nama subfolder di server (Lompat Cepat)"
                   >
-                    ↑ Naik
+                    <CornerDownRight size={11} />
+                    <span>Path</span>
                   </button>
-                )}
+                  {remoteSubPath && (
+                    <button
+                      className="btn-ghost"
+                      style={{ padding: '1px 5px', fontSize: 11, flexShrink: 0 }}
+                      onClick={navigateRemoteUp}
+                      title="Naik satu level folder"
+                    >
+                      ↑ Naik
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {jumpingRemotePath && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const clean = jumpPathInput.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+                    setJumpingRemotePath(false);
+                    void browseRemoteDir(clean);
+                  }}
+                  style={{
+                    padding: '4px 6px 7px',
+                    borderBottom: '1px solid var(--border-subtle)',
+                    marginBottom: 4,
+                    display: 'flex',
+                    gap: 4
+                  }}
+                >
+                  <input
+                    autoFocus
+                    value={jumpPathInput}
+                    onChange={(e) => setJumpPathInput(e.target.value)}
+                    placeholder="Subfolder remote (kosongkan untuk root /)"
+                    style={{ flex: 1, fontSize: 11.5, padding: '3px 6px' }}
+                  />
+                  <button type="submit" className="btn btn-accent" style={{ padding: '2px 8px', fontSize: 11 }}>
+                    Buka
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '2px 6px', fontSize: 11 }}
+                    onClick={() => setJumpingRemotePath(false)}
+                  >
+                    ✕
+                  </button>
+                </form>
+              )}
 
               {dragOverSubPath !== null && (
                 <div
@@ -1680,6 +2054,8 @@ export const ExplorerSidebar: React.FC = () => {
             </>
           )}
         </div>
+      )}
+        </>
       )}
 
       {/* Right-Click Context Menu for Local App Explorer */}

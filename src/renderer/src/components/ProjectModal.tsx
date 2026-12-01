@@ -9,6 +9,7 @@ import {
   Lock,
   LogOut,
   Pencil,
+  Plus,
   Save,
   Server,
   ShieldCheck,
@@ -21,6 +22,7 @@ import { useIdeStore } from '../store/useIdeStore';
 export const ProjectModal: React.FC = () => {
   const {
     projectModalOpen,
+    projectModalInitialMode,
     setProjectModalOpen,
     projects,
     activeProjectId,
@@ -30,6 +32,8 @@ export const ProjectModal: React.FC = () => {
     remoteSubPath,
     tabs,
     saveCurrentProject,
+    createAndOpenCustomProject,
+    openConnectionModal,
     refreshProjects,
     openSavedProject,
     openProjectFromFile,
@@ -45,8 +49,14 @@ export const ProjectModal: React.FC = () => {
   const activeConn = connections.find((c) => c.id === selectedConnectionId) ?? null;
   const codeTabsCount = tabs.filter((t) => t.kind === 'code').length;
 
+  const [cardTab, setCardTab] = useState<'save-current' | 'new-project'>('save-current');
   const [name, setName] = useState('');
   const [notes, setNotes] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newNotes, setNewNotes] = useState('');
+  const [newFolderPath, setNewFolderPath] = useState('');
+  const [newConnId, setNewConnId] = useState('');
+  const [newRemoteSub, setNewRemoteSub] = useState('');
   const [busy, setBusy] = useState(false);
 
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
@@ -103,6 +113,16 @@ export const ProjectModal: React.FC = () => {
       setConfirmDeleteProjId(null);
       return;
     }
+    const preferNew =
+      projectModalInitialMode === 'new-project' ||
+      (!activeProject && !workspacePath && !selectedConnectionId && codeTabsCount === 0);
+    setCardTab(preferNew ? 'new-project' : 'save-current');
+    setNewName('');
+    setNewNotes('');
+    setNewFolderPath('');
+    setNewConnId(selectedConnectionId ?? '');
+    setNewRemoteSub('');
+
     if (activeProject) {
       setName(activeProject.name);
       setNotes(activeProject.notes ?? '');
@@ -118,7 +138,16 @@ export const ProjectModal: React.FC = () => {
         : '');
     setName(suggested);
     setNotes('');
-  }, [projectModalOpen, activeProject, workspacePath, activeConn, remoteSubPath]);
+  }, [
+    projectModalOpen,
+    projectModalInitialMode,
+    activeProject,
+    workspacePath,
+    activeConn,
+    selectedConnectionId,
+    remoteSubPath,
+    codeTabsCount
+  ]);
 
   if (!projectModalOpen) return null;
 
@@ -133,6 +162,37 @@ export const ProjectModal: React.FC = () => {
       });
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleCreateBrandNew = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    const chosenConn = connections.find((c) => c.id === newConnId);
+    const autoTitle =
+      newName.trim() ||
+      newFolderPath.split(/[/\\]/).filter(Boolean).pop() ||
+      (chosenConn ? chosenConn.name : 'Proyek Baru');
+    setBusy(true);
+    try {
+      await createAndOpenCustomProject({
+        name: autoTitle,
+        notes: newNotes.trim() || undefined,
+        workspacePath: newFolderPath.trim() || null,
+        connectionId: newConnId || null,
+        remoteSubPath: newRemoteSub.trim()
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePickFolderForNew = async (): Promise<void> => {
+    const picked = await window.aptana.workspace.selectFolder();
+    if (!picked) return;
+    setNewFolderPath(picked);
+    if (!newName.trim()) {
+      const folderBase = picked.split(/[/\\]/).filter(Boolean).pop();
+      if (folderBase) setNewName(folderBase);
     }
   };
 
@@ -168,7 +228,7 @@ export const ProjectModal: React.FC = () => {
         </div>
 
         <div style={{ padding: 18, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
-          {/* Top Card: Save Current Workspace/Remote Session */}
+          {/* Top Card: Create New Project (Local + SFTP) OR Save Current Session */}
           <div
             style={{
               background: 'var(--bg-elevated)',
@@ -177,98 +237,295 @@ export const ProjectModal: React.FC = () => {
               padding: 14,
               display: 'flex',
               flexDirection: 'column',
-              gap: 10
+              gap: 11
             }}
           >
-            <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--accent)' }}>
-              {activeProject
-                ? `Simpan / Perbarui Proyek Aktif: "${activeProject.name}"`
-                : 'Simpan Sesi Saat Ini sebagai Proyek'}
-            </div>
-
-            <div
-              style={{
-                fontSize: 11.5,
-                color: 'var(--text-secondary)',
-                display: 'flex',
-                flexWrap: 'wrap',
-                gap: 12
-              }}
-            >
-              <span>
-                📁 <strong>Lokal:</strong>{' '}
-                {workspacePath ? workspacePath : 'Tidak ada (Proyek Remote)'}
-              </span>
-              <span>
-                🌐 <strong>Remote:</strong>{' '}
-                {activeConn
-                  ? `${activeConn.name}:/${remoteSubPath}`
-                  : 'Tanpa koneksi remote'}
-              </span>
-              <span>
-                📄 <strong>Tab Terbuka:</strong> {codeTabsCount} file
-              </span>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 10 }}>
-              <div>
-                <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
-                  Nama Proyek
-                </label>
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Contoh: Aplikasi Rekomendasi Aju"
-                  style={{ width: '100%' }}
-                />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
-                  Catatan / Keterangan (Opsional)
-                </label>
-                <input
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Contoh: Server produksi PHP 8"
-                  style={{ width: '100%' }}
-                />
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 2 }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <button
                 type="button"
-                className="btn btn-accent"
-                disabled={busy || (!workspacePath && !selectedConnectionId && codeTabsCount === 0)}
-                onClick={() => void handleSave({ asNew: false, exportFile: false })}
+                className={`btn ${cardTab === 'new-project' ? 'btn-accent' : ''}`}
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={() => setCardTab('new-project')}
               >
-                <Save size={14} />
-                <span>{activeProject ? 'Simpan Perubahan Proyek' : 'Simpan Proyek'}</span>
+                <Plus size={13.5} />
+                <span>Buat Proyek Baru (Lokal + SFTP)</span>
               </button>
+              <button
+                type="button"
+                className={`btn ${cardTab === 'save-current' ? 'btn-accent' : ''}`}
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={() => setCardTab('save-current')}
+              >
+                <Save size={13.5} />
+                <span>
+                  {activeProject
+                    ? `Simpan Sesi Aktif ("${activeProject.name}")`
+                    : 'Simpan Sesi Saat Ini'}
+                </span>
+              </button>
+            </div>
 
-              {activeProject && (
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={busy}
-                  onClick={() => void handleSave({ asNew: true, exportFile: false })}
+            {cardTab === 'new-project' ? (
+              <form
+                onSubmit={(e) => void handleCreateBrandNew(e)}
+                style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+              >
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                  Buat proyek baru lalu tempelkan langsung <strong>Folder Lokal</strong> dan/atau{' '}
+                  <strong>Server SFTP/FTPS</strong> dalam 1 langkah:
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 10 }}>
+                  <div>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: 11,
+                        color: 'var(--text-muted)',
+                        marginBottom: 4
+                      }}
+                    >
+                      Nama Proyek Baru
+                    </label>
+                    <input
+                      autoFocus
+                      value={newName}
+                      onChange={(e) => setNewName(e.target.value)}
+                      placeholder="Contoh: SIMPEG 2026"
+                      style={{ width: '100%' }}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: 11,
+                        color: 'var(--text-muted)',
+                        marginBottom: 4
+                      }}
+                    >
+                      Catatan / Keterangan (Opsional)
+                    </label>
+                    <input
+                      value={newNotes}
+                      onChange={(e) => setNewNotes(e.target.value)}
+                      placeholder="Contoh: Produksi PHP 8"
+                      style={{ width: '100%' }}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr 0.75fr', gap: 8 }}>
+                  <div>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: 11,
+                        color: 'var(--text-muted)',
+                        marginBottom: 4
+                      }}
+                    >
+                      Folder Lokal (Opsional jika SFTP Murni)
+                    </label>
+                    <div style={{ display: 'flex', gap: 5 }}>
+                      <input
+                        value={newFolderPath}
+                        onChange={(e) => setNewFolderPath(e.target.value)}
+                        placeholder="C:\xampp\htdocs\aplikasi"
+                        style={{ flex: 1, minWidth: 0 }}
+                      />
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: '4px 8px', flexShrink: 0 }}
+                        onClick={() => void handlePickFolderForNew()}
+                        title="Pilih folder dari komputer"
+                      >
+                        <FolderOpen size={13} color="#38bdf8" />
+                        <span>Pilih</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: 11,
+                        color: 'var(--text-muted)',
+                        marginBottom: 4
+                      }}
+                    >
+                      Server SFTP / FTPS (Menempel ke Proyek)
+                    </label>
+                    <div style={{ display: 'flex', gap: 5 }}>
+                      <select
+                        value={newConnId}
+                        onChange={(e) => {
+                          const cid = e.target.value;
+                          setNewConnId(cid);
+                          if (!newName.trim() && cid) {
+                            const found = connections.find((c) => c.id === cid);
+                            if (found) setNewName(found.name);
+                          }
+                        }}
+                        style={{ flex: 1, minWidth: 0 }}
+                      >
+                        <option value="">— Tanpa SFTP —</option>
+                        {connections.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            [{c.protocol.toUpperCase()}] {c.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: '4px 7px', flexShrink: 0 }}
+                        onClick={() => openConnectionModal(null)}
+                        title="Tambah profil server SFTP / FTPS baru"
+                      >
+                        <Plus size={13} color="var(--accent)" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: 11,
+                        color: 'var(--text-muted)',
+                        marginBottom: 4
+                      }}
+                    >
+                      Subfolder Remote
+                    </label>
+                    <input
+                      value={newRemoteSub}
+                      onChange={(e) => setNewRemoteSub(e.target.value)}
+                      placeholder="contoh: modul"
+                      style={{ width: '100%' }}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 2 }}>
+                  <button
+                    type="submit"
+                    className="btn btn-accent"
+                    disabled={busy || (!newName.trim() && !newFolderPath.trim() && !newConnId)}
+                  >
+                    <Plus size={14} />
+                    <span>Buat &amp; Buka Proyek Sekarang</span>
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <div
+                  style={{
+                    fontSize: 11.5,
+                    color: 'var(--text-secondary)',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: 12
+                  }}
                 >
-                  <BookmarkPlus size={14} />
-                  <span>Simpan sebagai Proyek Baru</span>
-                </button>
-              )}
+                  <span>
+                    📁 <strong>Lokal:</strong>{' '}
+                    {workspacePath ? workspacePath : 'Tidak ada (Proyek Remote)'}
+                  </span>
+                  <span>
+                    🌐 <strong>Remote:</strong>{' '}
+                    {activeConn
+                      ? `${activeConn.name}:/${remoteSubPath}`
+                      : 'Tanpa koneksi remote'}
+                  </span>
+                  <span>
+                    📄 <strong>Tab Terbuka:</strong> {codeTabsCount} file
+                  </span>
+                </div>
 
-              <button
-                type="button"
-                className="btn"
-                disabled={busy || (!workspacePath && !selectedConnectionId && codeTabsCount === 0)}
-                onClick={() => void handleSave({ asNew: false, exportFile: true })}
-                title="Simpan juga ke file .hmwproj di komputer Anda"
-              >
-                <FileDown size={14} />
-                <span>Simpan ke File (.hmwproj)...</span>
-              </button>
-            </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 10 }}>
+                  <div>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: 11,
+                        color: 'var(--text-muted)',
+                        marginBottom: 4
+                      }}
+                    >
+                      Nama Proyek
+                    </label>
+                    <input
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Contoh: Aplikasi Rekomendasi Aju"
+                      style={{ width: '100%' }}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: 11,
+                        color: 'var(--text-muted)',
+                        marginBottom: 4
+                      }}
+                    >
+                      Catatan / Keterangan (Opsional)
+                    </label>
+                    <input
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      placeholder="Contoh: Server produksi PHP 8"
+                      style={{ width: '100%' }}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 2 }}>
+                  <button
+                    type="button"
+                    className="btn btn-accent"
+                    disabled={
+                      busy || (!workspacePath && !selectedConnectionId && codeTabsCount === 0)
+                    }
+                    onClick={() => void handleSave({ asNew: false, exportFile: false })}
+                  >
+                    <Save size={14} />
+                    <span>{activeProject ? 'Simpan Perubahan Proyek' : 'Simpan Proyek'}</span>
+                  </button>
+
+                  {activeProject && (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy}
+                      onClick={() => void handleSave({ asNew: true, exportFile: false })}
+                    >
+                      <BookmarkPlus size={14} />
+                      <span>Simpan sebagai Proyek Baru</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={
+                      busy || (!workspacePath && !selectedConnectionId && codeTabsCount === 0)
+                    }
+                    onClick={() => void handleSave({ asNew: false, exportFile: true })}
+                    title="Simpan juga ke file .hmwproj di komputer Anda"
+                  >
+                    <FileDown size={14} />
+                    <span>Simpan ke File (.hmwproj)...</span>
+                  </button>
+                </div>
+              </>
+            )}
           </div>
 
           {/* Bottom Section: Saved Projects List */}
@@ -387,11 +644,27 @@ export const ProjectModal: React.FC = () => {
                               <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                                 Folder Lokal (Kosongkan jika Remote Murni)
                               </span>
-                              <input
-                                value={rowWorkspacePath}
-                                onChange={(e) => setRowWorkspacePath(e.target.value)}
-                                placeholder="D:\Projects\Aplikasi"
-                              />
+                              <div style={{ display: 'flex', gap: 4 }}>
+                                <input
+                                  value={rowWorkspacePath}
+                                  onChange={(e) => setRowWorkspacePath(e.target.value)}
+                                  placeholder="D:\Projects\Aplikasi"
+                                  style={{ flex: 1, minWidth: 0 }}
+                                />
+                                <button
+                                  type="button"
+                                  className="btn"
+                                  style={{ padding: '3px 7px', flexShrink: 0 }}
+                                  onClick={() => {
+                                    void window.aptana.workspace.selectFolder().then((picked) => {
+                                      if (picked) setRowWorkspacePath(picked);
+                                    });
+                                  }}
+                                  title="Pilih folder dari komputer"
+                                >
+                                  <FolderOpen size={12.5} color="#38bdf8" />
+                                </button>
+                              </div>
                             </label>
                             <label style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                               <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>

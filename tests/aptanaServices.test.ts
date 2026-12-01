@@ -4229,4 +4229,34 @@ $sql = "select * from keluhan "
     expect(workflowRaw).toContain('HMW-Studio-Setup-*-x64.exe');
     expect(workflowRaw).toContain('HMW-Studio-win-x64.zip');
   });
+
+  it('Quick Project & Remote Browser Switcher: menyediakan dropdown 1-klik di Toolbar, mode Split/Lokal/Remote di Explorer, & form Buat Proyek Baru + SFTP', async () => {
+    const toolbarSrc = await readFile(
+      join(process.cwd(), 'src', 'renderer', 'src', 'components', 'TopToolbar.tsx'),
+      'utf8'
+    );
+    const explorerSrc = await readFile(
+      join(process.cwd(), 'src', 'renderer', 'src', 'components', 'ExplorerSidebar.tsx'),
+      'utf8'
+    );
+    const projModalSrc = await readFile(
+      join(process.cwd(), 'src', 'renderer', 'src', 'components', 'ProjectModal.tsx'),
+      'utf8'
+    );
+
+    // TopToolbar memiliki dropdown switcher cepat Proyek & SFTP
+    expect(toolbarSrc).toContain('PILIH / GANTI PROYEK');
+    expect(toolbarSrc).toContain('REMOTE BROWSER / SFTP');
+    expect(toolbarSrc).toContain('focusRemoteBrowser');
+
+    // ExplorerSidebar memiliki mode Split / Lokal / Remote + selector server SFTP langsung
+    expect(explorerSrc).toContain("setExplorerViewMode('split')");
+    expect(explorerSrc).toContain("setExplorerViewMode('local')");
+    expect(explorerSrc).toContain("setExplorerViewMode('remote')");
+    expect(explorerSrc).toContain('selectConnection');
+
+    // ProjectModal memiliki tab Buat Proyek Baru (Lokal + SFTP) langsung 1 langkah
+    expect(projModalSrc).toContain('Buat Proyek Baru (Lokal + SFTP)');
+    expect(projModalSrc).toContain('createAndOpenCustomProject');
+  });
 });

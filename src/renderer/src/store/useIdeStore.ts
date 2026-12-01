@@ -189,10 +189,23 @@ export type SidebarSection =
   | 'connections';
 export type GeminiSubTab = 'chat' | 'crud' | 'sql-audit' | 'docs' | 'settings';
 export type BottomTabId = 'terminal' | 'transfers' | 'logs' | 'xdebug' | 'output';
+export type ExplorerViewMode = 'split' | 'local' | 'remote';
+export type ProjectModalInitialMode = 'save-current' | 'new-project';
 
 const LS_THEME = 'hmw.theme';
 const LS_SUGGEST_MODE = 'hmw.suggestMode';
+const LS_EXPLORER_VIEW_MODE = 'hmw.explorerViewMode';
 const LS_LEGACY_THEME = 'aptana4.theme';
+
+function readInitialExplorerViewMode(): ExplorerViewMode {
+  try {
+    const raw = localStorage.getItem(LS_EXPLORER_VIEW_MODE);
+    if (raw === 'split' || raw === 'local' || raw === 'remote') return raw;
+  } catch {
+    // ignore
+  }
+  return 'split';
+}
 
 function readInitialSuggestMode(): EditorSuggestMode {
   try {
@@ -310,6 +323,7 @@ interface IdeState {
   projects: SavedProject[];
   activeProjectId: string | null;
   projectModalOpen: boolean;
+  projectModalInitialMode: ProjectModalInitialMode;
 
   workspacePath: string | null;
   fileTree: FileNode[];
@@ -323,6 +337,7 @@ interface IdeState {
   historyRefreshTick: number;
 
   activeSidebar: SidebarSection;
+  explorerViewMode: ExplorerViewMode;
   bottomPanelOpen: boolean;
   activeBottomTab: BottomTabId;
 
@@ -507,7 +522,19 @@ interface IdeState {
     previewDiffFirst?: boolean
   ) => Promise<void>;
 
-  setProjectModalOpen: (open: boolean) => void;
+  setProjectModalOpen: (open: boolean, initialMode?: ProjectModalInitialMode) => void;
+  setExplorerViewMode: (mode: ExplorerViewMode) => void;
+  focusRemoteBrowser: (opts?: {
+    connectionId?: string | null;
+    fullHeight?: boolean;
+  }) => Promise<void>;
+  createAndOpenCustomProject: (payload: {
+    name: string;
+    notes?: string;
+    workspacePath: string | null;
+    connectionId: string | null;
+    remoteSubPath?: string;
+  }) => Promise<SavedProject | null>;
   refreshProjects: () => Promise<void>;
   saveCurrentProject: (opts?: {
     id?: string;
@@ -956,6 +983,7 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   projects: [],
   activeProjectId: null,
   projectModalOpen: false,
+  projectModalInitialMode: 'save-current',
 
   workspacePath: null,
   fileTree: [],
@@ -969,6 +997,7 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   historyRefreshTick: 0,
 
   activeSidebar: 'explorer',
+  explorerViewMode: readInitialExplorerViewMode(),
   bottomPanelOpen: false,
   activeBottomTab: 'terminal',
 
@@ -1086,7 +1115,7 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   },
   appUpdateState: {
     phase: 'idle',
-    currentVersion: '4.0.1',
+    currentVersion: '4.0.2',
     canAutoInstall: false
   },
   updateBannerDismissed: false,
@@ -1624,7 +1653,67 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     );
   },
 
-  setProjectModalOpen: (open) => set({ projectModalOpen: open }),
+  setProjectModalOpen: (open, initialMode) =>
+    set((s) => ({
+      projectModalOpen: open,
+      projectModalInitialMode: initialMode ?? (open ? 'save-current' : s.projectModalInitialMode)
+    })),
+
+  setExplorerViewMode: (mode) => {
+    try {
+      localStorage.setItem(LS_EXPLORER_VIEW_MODE, mode);
+    } catch {
+      // ignore
+    }
+    set({ explorerViewMode: mode, activeSidebar: 'explorer' });
+  },
+
+  focusRemoteBrowser: async (opts) => {
+    const curMode = get().explorerViewMode;
+    const nextMode: ExplorerViewMode = opts?.fullHeight
+      ? 'remote'
+      : curMode === 'local'
+        ? get().workspacePath
+          ? 'split'
+          : 'remote'
+        : curMode;
+    try {
+      localStorage.setItem(LS_EXPLORER_VIEW_MODE, nextMode);
+    } catch {
+      // ignore
+    }
+    set({
+      activeSidebar: 'explorer',
+      explorerViewMode: nextMode
+    });
+    if (opts && opts.connectionId !== undefined) {
+      await get().selectConnection(opts.connectionId);
+    } else {
+      const activeConnId = get().selectedConnectionId;
+      if (activeConnId && get().remoteEntries.length === 0 && !get().remoteLoading) {
+        await get().browseRemoteDir(get().remoteSubPath || '');
+      }
+    }
+  },
+
+  createAndOpenCustomProject: async (payload) => {
+    const cleanWs = payload.workspacePath?.trim() || null;
+    const cleanConn = payload.connectionId?.trim() || null;
+    const cleanSub = normalizeRemoteRelPath(payload.remoteSubPath ?? '');
+    const saved = await window.aptana.projects.save({
+      name: payload.name.trim() || 'Proyek Baru',
+      notes: payload.notes?.trim() || undefined,
+      workspacePath: cleanWs,
+      connectionId: cleanConn,
+      remoteSubPath: cleanSub,
+      openTabs: [],
+      activeTabKey: null
+    });
+    await get().refreshProjects();
+    await get().openSavedProject(saved.id);
+    get().showToast(`Proyek baru "${saved.name}" dibuat & dibuka.`);
+    return saved;
+  },
 
   refreshWisanggeniIntelliSense: async (silent = false) => {
     try {
@@ -1860,9 +1949,26 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       // Ignore
     }
 
+    const curExplorerMode = get().explorerViewMode;
+    const smartExplorerMode: ExplorerViewMode =
+      !nextWs && validConnId
+        ? 'remote'
+        : nextWs && validConnId
+          ? 'split'
+          : nextWs && !validConnId && curExplorerMode === 'remote'
+            ? 'split'
+            : curExplorerMode;
+    try {
+      localStorage.setItem(LS_EXPLORER_VIEW_MODE, smartExplorerMode);
+    } catch {
+      // ignore
+    }
+
     set({
       activeProjectId: target.id,
       projectModalOpen: false,
+      activeSidebar: 'explorer',
+      explorerViewMode: smartExplorerMode,
       workspacePath: nextWs,
       fileTree: nextTree,
       expandedDirs: {},

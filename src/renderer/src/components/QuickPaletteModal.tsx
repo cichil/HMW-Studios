@@ -69,6 +69,7 @@ export const QuickPaletteModal: React.FC = () => {
     openWorkspaceFolder,
     createAndOpenDemoProject,
     openConnectionModal,
+    focusRemoteBrowser,
     setSyncModalOpen,
     togglePreviewPane,
     saveActiveTab,
@@ -178,9 +179,19 @@ export const QuickPaletteModal: React.FC = () => {
   const commands = useMemo(() => {
     const base = [
       {
+        id: 'act-proj-new',
+        label: 'Proyek: Buat Proyek Baru (Pilih Folder Lokal & Tempel Server SFTP)...',
+        run: () => setProjectModalOpen(true, 'new-project')
+      },
+      {
         id: 'act-proj-manage',
         label: 'Proyek: Buka Daftar Proyek Tersimpan / Manajer Proyek',
-        run: () => setProjectModalOpen(true)
+        run: () => setProjectModalOpen(true, 'save-current')
+      },
+      {
+        id: 'act-remote-browser-full',
+        label: '☁ Remote Browser: Buka SFTP / FTPS Layar Penuh',
+        run: () => void focusRemoteBrowser({ fullHeight: true })
       },
       {
         id: 'act-proj-save',
@@ -462,6 +473,7 @@ export const QuickPaletteModal: React.FC = () => {
     createAndOpenDemoProject,
     executeRubleCommand,
     openConnectionModal,
+    focusRemoteBrowser,
     openProjectFromFile,
     openWorkspaceFolder,
     quickSaveActiveProject,

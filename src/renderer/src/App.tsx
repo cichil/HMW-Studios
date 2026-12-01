@@ -13,6 +13,7 @@ import {
   ListTree,
   RefreshCw,
   Search,
+  Server,
   Sparkles,
   X
 } from 'lucide-react';
@@ -106,6 +107,9 @@ export const App: React.FC = () => {
     setDocsModalOpen,
     activeSidebar,
     setActiveSidebar,
+    explorerViewMode,
+    setExplorerViewMode,
+    focusRemoteBrowser,
     projects,
     activeProjectId,
     setProjectModalOpen,
@@ -569,16 +573,51 @@ export const App: React.FC = () => {
       <div className="ide-body">
         <nav className="activity-bar">
           <button
-            className={`activity-btn ${activeSidebar === 'explorer' ? 'active' : ''}`}
-            title="App Explorer & Remote Browser"
-            onClick={() => setActiveSidebar('explorer')}
+            className={`activity-btn ${
+              activeSidebar === 'explorer' && explorerViewMode !== 'remote' ? 'active' : ''
+            }`}
+            title="App Explorer (Lokal & Split Server)"
+            onClick={() => {
+              if (activeSidebar === 'explorer' && explorerViewMode === 'remote') {
+                setExplorerViewMode('split');
+              } else {
+                setActiveSidebar('explorer');
+              }
+            }}
           >
             <Files size={19} />
           </button>
 
           <button
+            className={`activity-btn ${
+              activeSidebar === 'explorer' && explorerViewMode === 'remote' ? 'active' : ''
+            }`}
+            title="Remote Server Browser (SFTP / FTPS Layar Penuh)"
+            onClick={() => {
+              if (activeSidebar === 'explorer' && explorerViewMode === 'remote') {
+                setExplorerViewMode('split');
+              } else {
+                void focusRemoteBrowser({ fullHeight: true });
+              }
+            }}
+          >
+            <Server
+              size={19}
+              color={
+                activeSidebar === 'explorer' && explorerViewMode === 'remote'
+                  ? '#38bdf8'
+                  : activeConn
+                    ? remoteConnectionStatus === 'error'
+                      ? '#fb7185'
+                      : '#7dd3fc'
+                    : undefined
+              }
+            />
+          </button>
+
+          <button
             className="activity-btn"
-            title="Manajer Proyek Tersimpan (Simpan & Buka Kembali Proyek)"
+            title="Manajer Proyek Tersimpan (Simpan, Ganti & Buat Proyek Baru)"
             onClick={() => setProjectModalOpen(true)}
           >
             <FolderKanban size={19} />
@@ -724,11 +763,11 @@ export const App: React.FC = () => {
                 fontWeight: 600,
                 cursor: 'pointer'
               }}
-              onClick={() => openConnectionModal(activeConn)}
+              onClick={() => void focusRemoteBrowser({ fullHeight: false })}
               title={
                 remoteConnectionStatus === 'error'
-                  ? `GAGAL TERHUBUNG: ${remoteConnectionError || 'Periksa host/port/password'} — Klik untuk mengedit konfigurasi server`
-                  : 'Klik untuk mengedit konfigurasi koneksi server ini'
+                  ? `GAGAL TERHUBUNG: ${remoteConnectionError || 'Periksa host/port/password'} — Klik untuk membuka Remote Browser`
+                  : 'Klik untuk membuka Remote Browser server ini'
               }
             >
               {remoteConnectionStatus === 'error'
