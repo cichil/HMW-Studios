@@ -324,13 +324,21 @@ interface IdeState {
   activeProjectId: string | null;
   projectModalOpen: boolean;
   projectModalInitialMode: ProjectModalInitialMode;
+  switchingProjectId: string | null;
+  projectSwitchingStatus: string | null;
 
   workspacePath: string | null;
   fileTree: FileNode[];
+  localTreeLoading: boolean;
   expandedDirs: Record<string, boolean>;
 
   tabs: EditorTab[];
   activeTabId: string | null;
+  openingFileStatus: {
+    label: string;
+    remoteRelativePath?: string;
+    localFilePath?: string;
+  } | null;
   splitEditorOpen: boolean;
   secondaryTabId: string | null;
   focusedPane: 'primary' | 'secondary';
@@ -346,6 +354,7 @@ interface IdeState {
   remoteSubPath: string;
   remoteEntries: RemoteEntry[];
   remoteLoading: boolean;
+  remoteLoadingLabel: string | null;
   remoteConnectionStatus: RemoteConnectionStatus;
   remoteConnectionError: string | null;
   transferLogs: TransferLogEntry[];
@@ -984,13 +993,17 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   activeProjectId: null,
   projectModalOpen: false,
   projectModalInitialMode: 'save-current',
+  switchingProjectId: null,
+  projectSwitchingStatus: null,
 
   workspacePath: null,
   fileTree: [],
+  localTreeLoading: false,
   expandedDirs: {},
 
   tabs: [],
   activeTabId: null,
+  openingFileStatus: null,
   splitEditorOpen: false,
   secondaryTabId: null,
   focusedPane: 'primary',
@@ -1006,6 +1019,7 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   remoteSubPath: '',
   remoteEntries: [],
   remoteLoading: false,
+  remoteLoadingLabel: null,
   remoteConnectionStatus: 'idle',
   remoteConnectionError: null,
   transferLogs: [],
@@ -1115,7 +1129,7 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   },
   appUpdateState: {
     phase: 'idle',
-    currentVersion: '4.0.2',
+    currentVersion: '4.0.3',
     canAutoInstall: false
   },
   updateBannerDismissed: false,
@@ -1913,152 +1927,211 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       });
     }
 
-    // 1. Pulihkan workspace lokal (atau kosongkan jika ini Proyek Remote murni)
-    let nextTree: FileNode[] = [];
-    let nextWs: string | null = null;
-    if (target.workspacePath) {
-      try {
-        nextTree = await window.aptana.workspace.openFolder(target.workspacePath);
-        nextWs = target.workspacePath;
-        localStorage.setItem(LS_LAST_WORKSPACE, target.workspacePath);
-      } catch {
-        get().showToast(
-          `Folder lokal "${target.workspacePath}" tidak ditemukan; membuka bagian remote proyek.`
-        );
+    const linkedConnObj = target.connectionId
+      ? get().connections.find((c) => c.id === target!.connectionId)
+      : undefined;
+
+    set({
+      switchingProjectId: target.id,
+      projectSwitchingStatus: target.workspacePath
+        ? `Membuka proyek "${target.name}" — memindai folder lokal...`
+        : linkedConnObj
+          ? `Membuka proyek "${target.name}" — menghubungkan SFTP ${linkedConnObj.name}...`
+          : `Membuka proyek "${target.name}"...`,
+      localTreeLoading: Boolean(target.workspacePath),
+      projectModalOpen: false
+    });
+
+    get().pushIslandActivity({
+      id: 'project-switch',
+      tone: 'sync',
+      badge: 'PROYEK',
+      title: `Membuka "${target.name}"...`,
+      subtitle: target.workspacePath
+        ? 'Memindai folder lokal & koneksi proyek'
+        : linkedConnObj
+          ? `Menghubungkan ke ${linkedConnObj.name}`
+          : 'Menyiapkan ruang kerja',
+      busy: true,
+      autoExpireMs: 12000
+    });
+
+    try {
+      // 1. Pulihkan workspace lokal (atau kosongkan jika ini Proyek Remote murni)
+      let nextTree: FileNode[] = [];
+      let nextWs: string | null = null;
+      if (target.workspacePath) {
+        try {
+          nextTree = await window.aptana.workspace.openFolder(target.workspacePath);
+          nextWs = target.workspacePath;
+          localStorage.setItem(LS_LAST_WORKSPACE, target.workspacePath);
+        } catch {
+          get().showToast(
+            `Folder lokal "${target.workspacePath}" tidak ditemukan; membuka bagian remote proyek.`
+          );
+          await window.aptana.workspace.closeFolder();
+        }
+      } else {
         await window.aptana.workspace.closeFolder();
+        try {
+          localStorage.removeItem(LS_LAST_WORKSPACE);
+        } catch {
+          // Ignore
+        }
       }
-    } else {
-      await window.aptana.workspace.closeFolder();
+      set({ localTreeLoading: false });
+
+      // 2. Pulihkan koneksi server & direktori remote
+      const validConnId =
+        target.connectionId && get().connections.some((c) => c.id === target!.connectionId)
+          ? target.connectionId
+          : null;
+
       try {
-        localStorage.removeItem(LS_LAST_WORKSPACE);
+        if (validConnId) localStorage.setItem(LS_LAST_CONN, validConnId);
+        localStorage.setItem(LS_LAST_PROJECT_ID, target.id);
       } catch {
         // Ignore
       }
-    }
 
-    // 2. Pulihkan koneksi server & direktori remote
-    const validConnId =
-      target.connectionId && get().connections.some((c) => c.id === target!.connectionId)
-        ? target.connectionId
-        : null;
-
-    try {
-      if (validConnId) localStorage.setItem(LS_LAST_CONN, validConnId);
-      localStorage.setItem(LS_LAST_PROJECT_ID, target.id);
-    } catch {
-      // Ignore
-    }
-
-    const curExplorerMode = get().explorerViewMode;
-    const smartExplorerMode: ExplorerViewMode =
-      !nextWs && validConnId
-        ? 'remote'
-        : nextWs && validConnId
-          ? 'split'
-          : nextWs && !validConnId && curExplorerMode === 'remote'
+      const curExplorerMode = get().explorerViewMode;
+      const smartExplorerMode: ExplorerViewMode =
+        !nextWs && validConnId
+          ? 'remote'
+          : nextWs && validConnId
             ? 'split'
-            : curExplorerMode;
-    try {
-      localStorage.setItem(LS_EXPLORER_VIEW_MODE, smartExplorerMode);
-    } catch {
-      // ignore
-    }
-
-    set({
-      activeProjectId: target.id,
-      projectModalOpen: false,
-      activeSidebar: 'explorer',
-      explorerViewMode: smartExplorerMode,
-      workspacePath: nextWs,
-      fileTree: nextTree,
-      expandedDirs: {},
-      tabs: [],
-      activeTabId: null,
-      selectedConnectionId: validConnId,
-      remoteSubPath: target.remoteSubPath || '',
-      remoteEntries: []
-    });
-
-    updateWindowTitle(target.name);
-    await window.aptana.projects.touchOpened(target.id);
-    await get().refreshProjects();
-    await get().refreshGit();
-    if (nextWs) {
-      void window.aptana.php
-        .scanWorkspace(nextWs)
-        .then((syms) => {
-          hydratePhpWorkspaceSymbols(syms);
-          set({ localPhpSymbols: syms });
-        })
-        .catch(() => {});
-      void window.aptana.workspace
-        .scanJoinEdges(nextWs)
-        .then((edges) => hydrateWorkspaceLearnedJoinEdges(edges))
-        .catch(() => {});
-      void window.aptana.workspace
-        .scanWebAssets(nextWs)
-        .then((cat) => {
-          hydrateWorkspaceWebCatalog(cat);
-          set({ localWebCatalog: cat });
-        })
-        .catch(() => {});
-      void get().refreshLaravelIntelliSense(true, nextWs);
-    } else {
-      hydratePhpWorkspaceSymbols({ functions: [], classes: [], arrayKeys: [] });
-      hydrateWorkspaceLearnedJoinEdges([]);
-      hydrateWorkspaceWebCatalog(null);
-      set({ localPhpSymbols: null, localWebCatalog: null });
-      void get().refreshLaravelIntelliSense(true, null);
-    }
-
-    if (validConnId) {
-      await get().browseRemoteDir(target.remoteSubPath || '');
-    }
-
-    // 3. Buka kembali tab editor yang tersimpan pada proyek (dengan deduplikasi ketat)
-    let desiredActiveTabId: string | null = null;
-    const seenRestoreKeys = new Set<string>();
-    for (const savedTab of target.openTabs ?? []) {
-      const restoreKey = buildTabRestoreKey(savedTab);
-      if (seenRestoreKeys.has(restoreKey)) continue;
-      seenRestoreKeys.add(restoreKey);
+            : nextWs && !validConnId && curExplorerMode === 'remote'
+              ? 'split'
+              : curExplorerMode;
       try {
-        if (savedTab.kind === 'remote' && savedTab.remoteConnectionId) {
-          const cleanRel = normalizeRemoteRelPath(savedTab.relativePath);
-          if (cleanRel && get().connections.some((c) => c.id === savedTab.remoteConnectionId)) {
-            await get().openRemoteFileInTab(savedTab.remoteConnectionId, cleanRel);
+        localStorage.setItem(LS_EXPLORER_VIEW_MODE, smartExplorerMode);
+      } catch {
+        // ignore
+      }
+
+      set({
+        activeProjectId: target.id,
+        projectModalOpen: false,
+        activeSidebar: 'explorer',
+        explorerViewMode: smartExplorerMode,
+        workspacePath: nextWs,
+        fileTree: nextTree,
+        expandedDirs: {},
+        tabs: [],
+        activeTabId: null,
+        selectedConnectionId: validConnId,
+        remoteSubPath: target.remoteSubPath || '',
+        remoteEntries: []
+      });
+
+      updateWindowTitle(target.name);
+      await window.aptana.projects.touchOpened(target.id);
+      await get().refreshProjects();
+      await get().refreshGit();
+      if (nextWs) {
+        void window.aptana.php
+          .scanWorkspace(nextWs)
+          .then((syms) => {
+            hydratePhpWorkspaceSymbols(syms);
+            set({ localPhpSymbols: syms });
+          })
+          .catch(() => {});
+        void window.aptana.workspace
+          .scanJoinEdges(nextWs)
+          .then((edges) => hydrateWorkspaceLearnedJoinEdges(edges))
+          .catch(() => {});
+        void window.aptana.workspace
+          .scanWebAssets(nextWs)
+          .then((cat) => {
+            hydrateWorkspaceWebCatalog(cat);
+            set({ localWebCatalog: cat });
+          })
+          .catch(() => {});
+        void get().refreshLaravelIntelliSense(true, nextWs);
+      } else {
+        hydratePhpWorkspaceSymbols({ functions: [], classes: [], arrayKeys: [] });
+        hydrateWorkspaceLearnedJoinEdges([]);
+        hydrateWorkspaceWebCatalog(null);
+        set({ localPhpSymbols: null, localWebCatalog: null });
+        void get().refreshLaravelIntelliSense(true, null);
+      }
+
+      if (validConnId) {
+        set({
+          projectSwitchingStatus: `Membuka "${target.name}" — menghubungkan SFTP ${
+            linkedConnObj?.name ?? 'Server'
+          }:/${target.remoteSubPath || ''}...`
+        });
+        await get().browseRemoteDir(target.remoteSubPath || '');
+      }
+
+      // 3. Buka kembali tab editor yang tersimpan pada proyek (dengan deduplikasi ketat)
+      let desiredActiveTabId: string | null = null;
+      const seenRestoreKeys = new Set<string>();
+      const uniqueSavedTabs = (target.openTabs ?? []).filter((st) => {
+        const rk = buildTabRestoreKey(st);
+        if (seenRestoreKeys.has(rk)) return false;
+        seenRestoreKeys.add(rk);
+        return true;
+      });
+
+      for (let i = 0; i < uniqueSavedTabs.length; i++) {
+        const savedTab = uniqueSavedTabs[i];
+        const restoreKey = buildTabRestoreKey(savedTab);
+        const tabShort =
+          savedTab.relativePath.split(/[/\\]/).pop() ||
+          savedTab.filePath.split(/[/\\]/).pop() ||
+          'file';
+        set({
+          projectSwitchingStatus: `Membuka "${target.name}" — memulihkan file (${i + 1}/${
+            uniqueSavedTabs.length
+          }): ${tabShort}...`
+        });
+        try {
+          if (savedTab.kind === 'remote' && savedTab.remoteConnectionId) {
+            const cleanRel = normalizeRemoteRelPath(savedTab.relativePath);
+            if (cleanRel && get().connections.some((c) => c.id === savedTab.remoteConnectionId)) {
+              await get().openRemoteFileInTab(savedTab.remoteConnectionId, cleanRel);
+              if (
+                target.activeTabKey === restoreKey ||
+                target.activeTabKey ===
+                  `remote:${savedTab.remoteConnectionId}:${savedTab.relativePath}`
+              ) {
+                desiredActiveTabId = `remote:${savedTab.remoteConnectionId}:${cleanRel}`;
+              }
+            }
+          } else if (savedTab.kind === 'local' && savedTab.filePath) {
+            await get().openFileInTab(savedTab.filePath, savedTab.relativePath);
             if (
               target.activeTabKey === restoreKey ||
-              target.activeTabKey === `remote:${savedTab.remoteConnectionId}:${savedTab.relativePath}`
+              target.activeTabKey === `local:${savedTab.filePath}`
             ) {
-              desiredActiveTabId = `remote:${savedTab.remoteConnectionId}:${cleanRel}`;
+              const opened = get().tabs.find(
+                (t) =>
+                  t.kind === 'code' &&
+                  !t.remoteConnectionId &&
+                  normalizeLocalFileKey(t.filePath) === normalizeLocalFileKey(savedTab.filePath)
+              );
+              if (opened) desiredActiveTabId = opened.id;
             }
           }
-        } else if (savedTab.kind === 'local' && savedTab.filePath) {
-          await get().openFileInTab(savedTab.filePath, savedTab.relativePath);
-          if (
-            target.activeTabKey === restoreKey ||
-            target.activeTabKey === `local:${savedTab.filePath}`
-          ) {
-            const opened = get().tabs.find(
-              (t) =>
-                t.kind === 'code' &&
-                !t.remoteConnectionId &&
-                normalizeLocalFileKey(t.filePath) === normalizeLocalFileKey(savedTab.filePath)
-            );
-            if (opened) desiredActiveTabId = opened.id;
-          }
+        } catch {
+          // Abaikan file yang sudah dipindahkan/dihapus
         }
-      } catch {
-        // Abaikan file yang sudah dipindahkan/dihapus
       }
-    }
 
-    if (desiredActiveTabId && get().tabs.some((t) => t.id === desiredActiveTabId)) {
-      set({ activeTabId: desiredActiveTabId });
-    }
+      if (desiredActiveTabId && get().tabs.some((t) => t.id === desiredActiveTabId)) {
+        set({ activeTabId: desiredActiveTabId });
+      }
 
-    get().showToast(`Proyek dibuka: ${target.name}`);
+      get().showToast(`Proyek dibuka: ${target.name}`);
+    } finally {
+      set({
+        switchingProjectId: null,
+        projectSwitchingStatus: null,
+        localTreeLoading: false
+      });
+    }
   },
 
   openProjectFromFile: async () => {
@@ -2134,42 +2207,52 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   openWorkspaceFolder: async (folderPath) => {
     const chosen = folderPath ?? (await window.aptana.workspace.selectFolder());
     if (!chosen) return;
-    const tree = await window.aptana.workspace.openFolder(chosen);
-    try {
-      localStorage.setItem(LS_LAST_WORKSPACE, chosen);
-    } catch {
-      // Ignore
-    }
+    const shortFolder = chosen.split(/[/\\]/).filter(Boolean).pop() || chosen;
     set({
-      workspacePath: chosen,
-      fileTree: tree,
-      expandedDirs: {}
+      localTreeLoading: true,
+      projectSwitchingStatus: `Memindai folder lokal "${shortFolder}"...`
     });
-    await get().refreshGit();
-    void window.aptana.php
-      .scanWorkspace(chosen)
-      .then((syms) => {
-        hydratePhpWorkspaceSymbols(syms);
-        set({ localPhpSymbols: syms });
-      })
-      .catch(() => {});
-    void window.aptana.workspace
-      .scanJoinEdges(chosen)
-      .then((edges) => hydrateWorkspaceLearnedJoinEdges(edges))
-      .catch(() => {});
-    void window.aptana.workspace
-      .scanWebAssets(chosen)
-      .then((cat) => {
-        hydrateWorkspaceWebCatalog(cat);
-        set({ localWebCatalog: cat });
-      })
-      .catch(() => {});
-    void get().refreshLaravelIntelliSense(true, chosen);
-    if (get().previewOpen) {
-      const st = await window.aptana.preview.start(chosen);
-      set({ previewState: st });
+    try {
+      const tree = await window.aptana.workspace.openFolder(chosen);
+      try {
+        localStorage.setItem(LS_LAST_WORKSPACE, chosen);
+      } catch {
+        // Ignore
+      }
+      set({
+        workspacePath: chosen,
+        fileTree: tree,
+        expandedDirs: {},
+        localTreeLoading: false
+      });
+      await get().refreshGit();
+      void window.aptana.php
+        .scanWorkspace(chosen)
+        .then((syms) => {
+          hydratePhpWorkspaceSymbols(syms);
+          set({ localPhpSymbols: syms });
+        })
+        .catch(() => {});
+      void window.aptana.workspace
+        .scanJoinEdges(chosen)
+        .then((edges) => hydrateWorkspaceLearnedJoinEdges(edges))
+        .catch(() => {});
+      void window.aptana.workspace
+        .scanWebAssets(chosen)
+        .then((cat) => {
+          hydrateWorkspaceWebCatalog(cat);
+          set({ localWebCatalog: cat });
+        })
+        .catch(() => {});
+      void get().refreshLaravelIntelliSense(true, chosen);
+      if (get().previewOpen) {
+        const st = await window.aptana.preview.start(chosen);
+        set({ previewState: st });
+      }
+      get().showToast(`Folder proyek dibuka: ${chosen}`);
+    } finally {
+      set({ localTreeLoading: false, projectSwitchingStatus: null });
     }
-    get().showToast(`Folder proyek dibuka: ${chosen}`);
   },
 
   createAndOpenDemoProject: async () => {
@@ -2184,8 +2267,13 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   refreshTree: async () => {
     const ws = get().workspacePath;
     if (!ws) return;
-    const tree = await window.aptana.workspace.listTree(ws);
-    set({ fileTree: tree });
+    set({ localTreeLoading: true });
+    try {
+      const tree = await window.aptana.workspace.listTree(ws);
+      set({ fileTree: tree });
+    } finally {
+      set({ localTreeLoading: false });
+    }
   },
 
   toggleDirExpanded: (dirPath) => {
@@ -2234,42 +2322,56 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     }
 
     const openTask = (async () => {
-      const targetSecondary =
-        get().splitEditorOpen && get().focusedPane === 'secondary';
-      const res = await window.aptana.workspace.readFile(filePath);
-      if (res.isBinary) {
-        get().showToast('File biner tidak dapat diedit langsung di editor kode.');
-        return;
-      }
-
       const name = filePath.split(/[/\\]/).pop() || filePath;
-      const tab: EditorTab = {
-        id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        kind: 'code',
-        title: name,
-        filePath,
-        relativePath: relativePath || name,
-        language: detectLanguageFromPath(filePath, res.content),
-        content: res.content,
-        savedContent: res.content,
-        cursorLine: jumpLine || 1,
-        cursorCol: 1,
-        jumpToken: jumpLine ? 1 : 0
-      };
-
-      set((s) => {
-        const raced = s.tabs.find(
-          (t) => t.kind === 'code' && !t.remoteConnectionId && getCanonicalTabKey(t) === canonicalKey
-        );
-        const chosenId = raced ? raced.id : tab.id;
-        const mergedTabs = raced ? dedupeEditorTabs(s.tabs) : dedupeEditorTabs([...s.tabs, tab]);
-        return {
-          tabs: mergedTabs,
-          activeTabId: targetSecondary && s.activeTabId ? s.activeTabId : chosenId,
-          secondaryTabId: targetSecondary ? chosenId : s.secondaryTabId,
-          historyRefreshTick: s.historyRefreshTick + 1
-        };
+      set({
+        openingFileStatus: {
+          label: name,
+          localFilePath: filePath
+        }
       });
+      try {
+        const targetSecondary =
+          get().splitEditorOpen && get().focusedPane === 'secondary';
+        const res = await window.aptana.workspace.readFile(filePath);
+        if (res.isBinary) {
+          get().showToast('File biner tidak dapat diedit langsung di editor kode.');
+          return;
+        }
+
+        const tab: EditorTab = {
+          id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: 'code',
+          title: name,
+          filePath,
+          relativePath: relativePath || name,
+          language: detectLanguageFromPath(filePath, res.content),
+          content: res.content,
+          savedContent: res.content,
+          cursorLine: jumpLine || 1,
+          cursorCol: 1,
+          jumpToken: jumpLine ? 1 : 0
+        };
+
+        set((s) => {
+          const raced = s.tabs.find(
+            (t) =>
+              t.kind === 'code' && !t.remoteConnectionId && getCanonicalTabKey(t) === canonicalKey
+          );
+          const chosenId = raced ? raced.id : tab.id;
+          const mergedTabs = raced ? dedupeEditorTabs(s.tabs) : dedupeEditorTabs([...s.tabs, tab]);
+          return {
+            tabs: mergedTabs,
+            activeTabId: targetSecondary && s.activeTabId ? s.activeTabId : chosenId,
+            secondaryTabId: targetSecondary ? chosenId : s.secondaryTabId,
+            historyRefreshTick: s.historyRefreshTick + 1
+          };
+        });
+      } finally {
+        set((s) => ({
+          openingFileStatus:
+            s.openingFileStatus?.localFilePath === filePath ? null : s.openingFileStatus
+        }));
+      }
     })();
 
     inFlightTabOpens.set(canonicalKey, openTask);
@@ -2323,43 +2425,86 @@ export const useIdeStore = create<IdeState>((set, get) => ({
         get().splitEditorOpen && get().focusedPane === 'secondary';
       const conn = get().connections.find((c) => c.id === connectionId);
       const connLabel = conn?.name ?? 'Remote';
-      get().showToast(`Membuka dari ${connLabel}: ${cleanRel}...`);
-
-      const remoteContent = await window.aptana.connections.readRemoteFile(
-        connectionId,
-        cleanRel
-      );
-
       const fileName = cleanRel.split('/').pop() || cleanRel;
-      const tab: EditorTab = {
-        id: tabKey,
-        kind: 'code',
-        title: `[${connLabel}] ${fileName}`,
-        filePath: `${connLabel}:${cleanRel}`,
-        relativePath: cleanRel,
-        language: detectLanguageFromPath(cleanRel, remoteContent),
-        content: remoteContent,
-        savedContent: remoteContent,
-        remoteConnectionId: connectionId,
-        remoteConnectionName: connLabel,
-        cursorLine: jumpLine || 1,
-        cursorCol: 1,
-        jumpToken: jumpLine ? 1 : 0
-      };
 
-      set((s) => {
-        const raced = s.tabs.find(
-          (t) => t.kind === 'code' && getCanonicalTabKey(t) === tabKey
-        );
-        const chosenId = raced ? raced.id : tab.id;
-        const mergedTabs = raced ? dedupeEditorTabs(s.tabs) : dedupeEditorTabs([...s.tabs, tab]);
-        return {
-          tabs: mergedTabs,
-          activeTabId: targetSecondary && s.activeTabId ? s.activeTabId : chosenId,
-          secondaryTabId: targetSecondary ? chosenId : s.secondaryTabId,
-          historyRefreshTick: s.historyRefreshTick + 1
-        };
+      set({
+        openingFileStatus: {
+          label: `[${connLabel}] ${fileName}`,
+          remoteRelativePath: cleanRel
+        }
       });
+      get().pushIslandActivity({
+        id: 'remote-file-open',
+        tone: 'sync',
+        badge: 'SFTP',
+        title: `Membuka ${fileName}...`,
+        subtitle: `${connLabel}:/${cleanRel}`,
+        busy: true,
+        autoExpireMs: 10000
+      });
+
+      try {
+        const remoteContent = await window.aptana.connections.readRemoteFile(
+          connectionId,
+          cleanRel
+        );
+
+        const tab: EditorTab = {
+          id: tabKey,
+          kind: 'code',
+          title: `[${connLabel}] ${fileName}`,
+          filePath: `${connLabel}:${cleanRel}`,
+          relativePath: cleanRel,
+          language: detectLanguageFromPath(cleanRel, remoteContent),
+          content: remoteContent,
+          savedContent: remoteContent,
+          remoteConnectionId: connectionId,
+          remoteConnectionName: connLabel,
+          cursorLine: jumpLine || 1,
+          cursorCol: 1,
+          jumpToken: jumpLine ? 1 : 0
+        };
+
+        set((s) => {
+          const raced = s.tabs.find(
+            (t) => t.kind === 'code' && getCanonicalTabKey(t) === tabKey
+          );
+          const chosenId = raced ? raced.id : tab.id;
+          const mergedTabs = raced ? dedupeEditorTabs(s.tabs) : dedupeEditorTabs([...s.tabs, tab]);
+          return {
+            tabs: mergedTabs,
+            activeTabId: targetSecondary && s.activeTabId ? s.activeTabId : chosenId,
+            secondaryTabId: targetSecondary ? chosenId : s.secondaryTabId,
+            historyRefreshTick: s.historyRefreshTick + 1
+          };
+        });
+        get().pushIslandActivity({
+          id: 'remote-file-open',
+          tone: 'success',
+          badge: 'SFTP',
+          title: `${fileName} terbuka`,
+          subtitle: `${connLabel}:/${cleanRel}`,
+          busy: false,
+          autoExpireMs: 1800
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        get().pushIslandActivity({
+          id: 'remote-file-open',
+          tone: 'error',
+          badge: 'SFTP',
+          title: `Gagal membuka ${fileName}`,
+          subtitle: msg,
+          busy: false,
+          autoExpireMs: 5000
+        });
+        throw err;
+      } finally {
+        set((s) => ({
+          openingFileStatus:
+            s.openingFileStatus?.remoteRelativePath === cleanRel ? null : s.openingFileStatus
+        }));
+      }
     })();
 
     inFlightTabOpens.set(tabKey, openTask);
@@ -2830,10 +2975,15 @@ export const useIdeStore = create<IdeState>((set, get) => ({
     } catch {
       // Ignore
     }
+    const targetConn = id ? get().connections.find((c) => c.id === id) : null;
     set({
       selectedConnectionId: id,
       remoteSubPath: '',
       remoteEntries: [],
+      remoteLoading: Boolean(id),
+      remoteLoadingLabel: targetConn
+        ? `Menghubungkan ke ${targetConn.name} (${targetConn.host || targetConn.protocol.toUpperCase()})...`
+        : null,
       remoteConnectionStatus: id ? 'connecting' : 'idle',
       remoteConnectionError: null
     });
@@ -2851,23 +3001,54 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   browseRemoteDir: async (subPath = '') => {
     const id = get().selectedConnectionId;
     if (!id) {
-      set({ remoteConnectionStatus: 'idle', remoteConnectionError: null });
+      set({
+        remoteLoading: false,
+        remoteLoadingLabel: null,
+        remoteConnectionStatus: 'idle',
+        remoteConnectionError: null
+      });
       return;
     }
+    const conn = get().connections.find((c) => c.id === id);
+    const wasConnected = get().remoteConnectionStatus === 'connected';
+    const actionLabel = !wasConnected
+      ? `Menghubungkan ke ${conn?.name ?? 'Server'} (${conn?.host ? `${conn.host}:${conn.port}` : conn?.protocol.toUpperCase() ?? 'SFTP'})...`
+      : `Membuka folder /${subPath || ''} di ${conn?.name ?? 'Server'}...`;
+
     set({
       remoteLoading: true,
-      remoteConnectionStatus: 'connecting',
+      remoteLoadingLabel: actionLabel,
+      remoteConnectionStatus: wasConnected ? 'connected' : 'connecting',
       remoteConnectionError: null
     });
+
+    const slowNoticeTimer = setTimeout(() => {
+      if (get().remoteLoading && get().selectedConnectionId === id) {
+        get().pushIslandActivity({
+          id: 'remote-browse',
+          tone: 'sync',
+          badge: conn?.protocol.toUpperCase() ?? 'SFTP',
+          title: actionLabel,
+          subtitle: conn?.remotePath ? `Path dasar: ${conn.remotePath}` : undefined,
+          busy: true,
+          autoExpireMs: 12000
+        });
+      }
+    }, 220);
+
     try {
       const entries = await window.aptana.connections.listRemoteDir(id, subPath);
       set({
         remoteEntries: entries,
         remoteSubPath: subPath,
         remoteLoading: false,
+        remoteLoadingLabel: null,
         remoteConnectionStatus: 'connected',
         remoteConnectionError: null
       });
+      if (get().islandActivity?.id === 'remote-browse') {
+        get().clearIslandActivity();
+      }
 
       // Otomatis indeks daftar file + simbol PHP/JS/CSS/SQL Server Remote di latar belakang sekali terkoneksi!
       if (!get().remoteFilesIndexByConn[id]?.length) {
@@ -2880,10 +3061,13 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       const msg = err instanceof Error ? err.message : String(err);
       set({
         remoteLoading: false,
+        remoteLoadingLabel: null,
         remoteEntries: [],
         remoteConnectionStatus: 'error',
         remoteConnectionError: msg
       });
+    } finally {
+      clearTimeout(slowNoticeTimer);
     }
   },
 

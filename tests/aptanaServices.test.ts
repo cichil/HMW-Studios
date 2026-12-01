@@ -4258,5 +4258,16 @@ $sql = "select * from keluhan "
     // ProjectModal memiliki tab Buat Proyek Baru (Lokal + SFTP) langsung 1 langkah
     expect(projModalSrc).toContain('Buat Proyek Baru (Lokal + SFTP)');
     expect(projModalSrc).toContain('createAndOpenCustomProject');
+
+    // Indikator loading real-time hadir di Toolbar, Explorer/Remote Browser, & EditorArea
+    const editorSrc = await readFile(
+      join(process.cwd(), 'src', 'renderer', 'src', 'components', 'EditorArea.tsx'),
+      'utf8'
+    );
+    expect(toolbarSrc).toContain('projectSwitchingStatus');
+    expect(toolbarSrc).toContain('remoteLoading');
+    expect(explorerSrc).toContain('hmw-progress-indeterminate');
+    expect(explorerSrc).toContain('openingFileStatus');
+    expect(editorSrc).toContain('openingFileStatus');
   });
 });

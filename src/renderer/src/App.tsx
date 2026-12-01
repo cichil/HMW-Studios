@@ -11,6 +11,7 @@ import {
   Globe,
   History,
   ListTree,
+  Loader2,
   RefreshCw,
   Search,
   Server,
@@ -112,6 +113,10 @@ export const App: React.FC = () => {
     focusRemoteBrowser,
     projects,
     activeProjectId,
+    projectSwitchingStatus,
+    remoteLoading,
+    remoteLoadingLabel,
+    openingFileStatus,
     setProjectModalOpen,
     workspacePath,
     tabs,
@@ -460,6 +465,35 @@ export const App: React.FC = () => {
       <StartupSplash />
       <TopToolbar />
 
+      {projectSwitchingStatus && (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            background:
+              'linear-gradient(90deg, rgba(249, 115, 22, 0.16), rgba(56, 189, 248, 0.14))',
+            borderBottom: '1px solid var(--border-strong)',
+            flexShrink: 0
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '5px 14px',
+              fontSize: 12,
+              fontWeight: 600,
+              color: 'var(--text-primary)'
+            }}
+          >
+            <Loader2 size={13.5} className="hmw-spin" color="var(--accent)" />
+            <span>{projectSwitchingStatus}</span>
+          </div>
+          <div className="hmw-progress-indeterminate" />
+        </div>
+      )}
+
       {showUpdateBanner && (
         <div
           style={{
@@ -741,6 +775,24 @@ export const App: React.FC = () => {
               title="Klik untuk membuka Manajer Proyek"
             >
               🗂 Proyek: {activeProject.name}
+            </span>
+          )}
+          {(remoteLoading || openingFileStatus) && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                color: '#38bdf8',
+                fontWeight: 700
+              }}
+            >
+              <Loader2 size={11.5} className="hmw-spin" />
+              <span>
+                {openingFileStatus
+                  ? `Membuka ${openingFileStatus.label}...`
+                  : remoteLoadingLabel || 'Memuat SFTP...'}
+              </span>
             </span>
           )}
           <span>

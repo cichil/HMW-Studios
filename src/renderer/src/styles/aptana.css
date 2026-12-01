@@ -2047,3 +2047,46 @@ html.desktop-island-mode #root {
   background-size: 480px 100%;
   animation: hmwShimmer 1.35s ease-in-out infinite;
 }
+
+@keyframes hmwSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.hmw-spin {
+  animation: hmwSpin 0.85s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes hmwIndeterminateSlide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.hmw-progress-indeterminate {
+  position: relative;
+  width: 100%;
+  height: 2.5px;
+  overflow: hidden;
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.hmw-progress-indeterminate::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 38%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), #38bdf8);
+  animation: hmwIndeterminateSlide 1.15s ease-in-out infinite;
+}

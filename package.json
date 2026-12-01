@@ -1,6 +1,6 @@
 {
   "name": "hmw-studio",
-  "version": "4.0.2",
+  "version": "4.0.3",
   "description": "HMW Studio — Native Desktop Web, PHP & Remote Server IDE with Project Manager, Visual SFTP/FTPS Synchronizer, Gemini AI, ConPTY/SSH Terminal, Git & Live Preview",
   "main": "./out/main/index.js",
   "author": "Hermawan Wiryana",

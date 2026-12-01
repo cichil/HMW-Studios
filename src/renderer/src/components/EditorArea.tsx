@@ -18,6 +18,7 @@ import {
   GitCompare,
   History,
   ListTree,
+  Loader2,
   MoreHorizontal,
   Pencil,
   Radio,
@@ -853,6 +854,9 @@ export const EditorArea: React.FC = () => {
     projects,
     activeProjectId,
     connections,
+    switchingProjectId,
+    projectSwitchingStatus,
+    openingFileStatus,
     setProjectModalOpen,
     openSavedProject,
     openProjectFromFile,
@@ -1218,6 +1222,35 @@ export const EditorArea: React.FC = () => {
   if (tabs.length === 0 || !activeTab) {
     return (
       <div className="editor-pane">
+        {(openingFileStatus || projectSwitchingStatus) && (
+          <div
+            style={{
+              background: 'rgba(56, 189, 248, 0.12)',
+              borderBottom: '1px solid var(--border-subtle)',
+              flexShrink: 0
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '6px 14px',
+                fontSize: 12,
+                fontWeight: 600,
+                color: '#7dd3fc'
+              }}
+            >
+              <Loader2 size={13.5} className="hmw-spin" color="#38bdf8" />
+              <span>
+                {openingFileStatus
+                  ? `Membuka file ${openingFileStatus.label}...`
+                  : projectSwitchingStatus}
+              </span>
+            </div>
+            <div className="hmw-progress-indeterminate" />
+          </div>
+        )}
         <div className="welcome-screen">
           <div className="welcome-inner">
           <div style={{ textAlign: 'center', maxWidth: 660 }}>
@@ -1310,6 +1343,7 @@ export const EditorArea: React.FC = () => {
               >
                 {projects.slice(0, 6).map((proj) => {
                   const isCurrent = proj.id === activeProjectId;
+                  const isOpeningThis = switchingProjectId === proj.id;
                   const conn = connections.find((c) => c.id === proj.connectionId);
                   return (
                     <div
@@ -1317,7 +1351,9 @@ export const EditorArea: React.FC = () => {
                       className="welcome-card"
                       style={{
                         padding: 13,
-                        borderColor: isCurrent ? 'var(--accent)' : undefined
+                        borderColor: isCurrent || isOpeningThis ? 'var(--accent)' : undefined,
+                        opacity: switchingProjectId && !isOpeningThis ? 0.6 : 1,
+                        pointerEvents: switchingProjectId ? 'none' : undefined
                       }}
                       onClick={() => void openSavedProject(proj.id)}
                     >
@@ -1332,14 +1368,28 @@ export const EditorArea: React.FC = () => {
                         <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
                           {proj.name}
                         </span>
-                        {isCurrent && (
+                        {isOpeningThis ? (
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              fontSize: 10.5,
+                              fontWeight: 700,
+                              color: '#38bdf8'
+                            }}
+                          >
+                            <Loader2 size={12} className="hmw-spin" />
+                            Membuka...
+                          </span>
+                        ) : isCurrent ? (
                           <span
                             className="badge-pill"
                             style={{ background: 'var(--accent)', color: '#fff' }}
                           >
                             AKTIF
                           </span>
-                        )}
+                        ) : null}
                       </div>
 
                       {proj.workspacePath && (
@@ -1436,6 +1486,31 @@ export const EditorArea: React.FC = () => {
 
   return (
     <div className="editor-pane">
+      {openingFileStatus && (
+        <div
+          style={{
+            background: 'rgba(56, 189, 248, 0.11)',
+            borderBottom: '1px solid var(--border-subtle)',
+            flexShrink: 0
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 7,
+              padding: '4px 12px',
+              fontSize: 11.5,
+              fontWeight: 600,
+              color: '#7dd3fc'
+            }}
+          >
+            <Loader2 size={12.5} className="hmw-spin" color="#38bdf8" />
+            <span>Membuka file {openingFileStatus.label}...</span>
+          </div>
+          <div className="hmw-progress-indeterminate" />
+        </div>
+      )}
       {/* ROW 1: Dedicated Full-Width Open File Tabs Bar (Never Covered by Action Buttons!) */}
       <div
         style={{

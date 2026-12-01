@@ -6,6 +6,7 @@ import {
   FileUp,
   FolderKanban,
   FolderOpen,
+  Loader2,
   Lock,
   LogOut,
   Pencil,
@@ -26,6 +27,8 @@ export const ProjectModal: React.FC = () => {
     setProjectModalOpen,
     projects,
     activeProjectId,
+    switchingProjectId,
+    projectSwitchingStatus,
     workspacePath,
     connections,
     selectedConnectionId,
@@ -228,6 +231,25 @@ export const ProjectModal: React.FC = () => {
         </div>
 
         <div style={{ padding: 18, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
+          {projectSwitchingStatus && (
+            <div
+              style={{
+                padding: '9px 12px',
+                borderRadius: 8,
+                background: 'rgba(56, 189, 248, 0.12)',
+                border: '1px solid rgba(56, 189, 248, 0.4)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 12,
+                fontWeight: 600,
+                color: '#7dd3fc'
+              }}
+            >
+              <Loader2 size={14} className="hmw-spin" color="#38bdf8" />
+              <span>{projectSwitchingStatus}</span>
+            </div>
+          )}
           {/* Top Card: Create New Project (Local + SFTP) OR Save Current Session */}
           <div
             style={{
@@ -784,9 +806,17 @@ export const ProjectModal: React.FC = () => {
                             <button
                               type="button"
                               className={`btn ${isCurrent ? '' : 'btn-accent'}`}
+                              disabled={Boolean(switchingProjectId) || busy}
                               onClick={() => void openSavedProject(proj.id)}
                             >
-                              <span>{isCurrent ? 'Muat Ulang' : 'Buka Proyek'}</span>
+                              {switchingProjectId === proj.id ? (
+                                <>
+                                  <Loader2 size={13} className="hmw-spin" />
+                                  <span>Membuka...</span>
+                                </>
+                              ) : (
+                                <span>{isCurrent ? 'Muat Ulang' : 'Buka Proyek'}</span>
+                              )}
                             </button>
 
                             <button

@@ -10,6 +10,7 @@ import {
   FolderKanban,
   FolderOpen,
   Globe,
+  Loader2,
   Maximize2,
   Pencil,
   Plus,
@@ -32,6 +33,9 @@ export const TopToolbar: React.FC = () => {
     setTheme,
     projects,
     activeProjectId,
+    switchingProjectId,
+    projectSwitchingStatus,
+    localTreeLoading,
     setProjectModalOpen,
     openSavedProject,
     openProjectFromFile,
@@ -40,6 +44,8 @@ export const TopToolbar: React.FC = () => {
     workspacePath,
     connections,
     selectedConnectionId,
+    remoteLoading,
+    remoteLoadingLabel,
     remoteConnectionStatus,
     selectConnection,
     openConnectionModal,
@@ -116,18 +122,28 @@ export const TopToolbar: React.FC = () => {
               setProjFilter('');
               setOpenMenu((cur) => (cur === 'projects' ? 'none' : 'projects'));
             }}
-            title="1-Klik Ganti Proyek, Buat Proyek Baru, atau Kelola Daftar Proyek"
+            title={
+              projectSwitchingStatus || '1-Klik Ganti Proyek, Buat Proyek Baru, atau Kelola Daftar Proyek'
+            }
           >
-            <FolderKanban size={14} />
+            {projectSwitchingStatus || localTreeLoading ? (
+              <Loader2 size={14} className="hmw-spin" />
+            ) : (
+              <FolderKanban size={14} />
+            )}
             <span
               style={{
-                maxWidth: 130,
+                maxWidth: 135,
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap'
               }}
             >
-              {activeProject ? activeProject.name : `Proyek (${projects.length})`}
+              {projectSwitchingStatus
+                ? 'Memuat Proyek...'
+                : activeProject
+                  ? activeProject.name
+                  : `Proyek (${projects.length})`}
             </span>
             <ChevronDown size={12} style={{ opacity: 0.85 }} />
           </button>
@@ -212,6 +228,7 @@ export const TopToolbar: React.FC = () => {
                 ) : (
                   filteredProjects.map((proj) => {
                     const isCurr = proj.id === activeProjectId;
+                    const isOpeningThis = switchingProjectId === proj.id;
                     const linkedSrv = connections.find((c) => c.id === proj.connectionId);
                     const folderShort = proj.workspacePath
                       ? proj.workspacePath.split(/[/\\]/).filter(Boolean).pop() || proj.workspacePath
@@ -258,7 +275,22 @@ export const TopToolbar: React.FC = () => {
                           >
                             {proj.name}
                           </span>
-                          {isCurr && (
+                          {isOpeningThis ? (
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                fontSize: 10,
+                                fontWeight: 700,
+                                color: '#38bdf8',
+                                flexShrink: 0
+                              }}
+                            >
+                              <Loader2 size={11.5} className="hmw-spin" />
+                              Membuka...
+                            </span>
+                          ) : isCurr ? (
                             <span
                               style={{
                                 fontSize: 9.5,
@@ -272,7 +304,7 @@ export const TopToolbar: React.FC = () => {
                             >
                               AKTIF
                             </span>
-                          )}
+                          ) : null}
                         </div>
                         <div
                           style={{
@@ -370,31 +402,39 @@ export const TopToolbar: React.FC = () => {
                   : undefined
             }}
             onClick={() => setOpenMenu((cur) => (cur === 'remote' ? 'none' : 'remote'))}
-            title="1-Klik Pilih / Buka Server SFTP & Remote Browser"
+            title={remoteLoadingLabel || '1-Klik Pilih / Buka Server SFTP & Remote Browser'}
           >
-            <Server
-              size={14}
-              color={
-                openMenu === 'remote'
-                  ? '#ffffff'
-                  : activeConn
-                    ? remoteConnectionStatus === 'error'
-                      ? '#fb7185'
-                      : remoteConnectionStatus === 'connected'
-                        ? '#4ade80'
-                        : '#38bdf8'
-                    : 'var(--text-secondary)'
-              }
-            />
+            {remoteLoading ? (
+              <Loader2 size={14} className="hmw-spin" color={openMenu === 'remote' ? '#fff' : '#38bdf8'} />
+            ) : (
+              <Server
+                size={14}
+                color={
+                  openMenu === 'remote'
+                    ? '#ffffff'
+                    : activeConn
+                      ? remoteConnectionStatus === 'error'
+                        ? '#fb7185'
+                        : remoteConnectionStatus === 'connected'
+                          ? '#4ade80'
+                          : '#38bdf8'
+                      : 'var(--text-secondary)'
+                }
+              />
+            )}
             <span
               style={{
-                maxWidth: 120,
+                maxWidth: 125,
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap'
               }}
             >
-              {activeConn ? activeConn.name : `SFTP (${connections.length})`}
+              {remoteLoading && activeConn
+                ? `${activeConn.name}...`
+                : activeConn
+                  ? activeConn.name
+                  : `SFTP (${connections.length})`}
             </span>
             <ChevronDown size={12} style={{ opacity: 0.85 }} />
           </button>

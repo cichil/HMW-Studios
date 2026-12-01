@@ -17,6 +17,7 @@ import {
   FolderOpen,
   FolderPlus,
   GitCompare,
+  Loader2,
   Maximize2,
   Minimize2,
   Pencil,
@@ -73,6 +74,8 @@ export const ExplorerSidebar: React.FC = () => {
     setExplorerViewMode,
     workspacePath,
     fileTree,
+    localTreeLoading,
+    openingFileStatus,
     expandedDirs,
     toggleDirExpanded,
     refreshTree,
@@ -89,6 +92,7 @@ export const ExplorerSidebar: React.FC = () => {
     remoteSubPath,
     remoteEntries,
     remoteLoading,
+    remoteLoadingLabel,
     remoteConnectionStatus,
     remoteConnectionError,
     browseRemoteDir,
@@ -112,6 +116,7 @@ export const ExplorerSidebar: React.FC = () => {
 
   // Remote Browser states
   const [remoteExpanded, setRemoteExpanded] = useState(true);
+  const [clickedRemoteDir, setClickedRemoteDir] = useState<string | null>(null);
   const [jumpingRemotePath, setJumpingRemotePath] = useState(false);
   const [jumpPathInput, setJumpPathInput] = useState('');
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -703,7 +708,12 @@ export const ExplorerSidebar: React.FC = () => {
   const handleRemoteEntryClick = async (entry: RemoteEntry): Promise<void> => {
     if (renamingRemoteRelPath === entry.relativePath) return;
     if (entry.isDirectory) {
-      await browseRemoteDir(entry.relativePath);
+      setClickedRemoteDir(entry.relativePath);
+      try {
+        await browseRemoteDir(entry.relativePath);
+      } finally {
+        setClickedRemoteDir(null);
+      }
       return;
     }
     if (!selectedConnectionId) return;
@@ -868,7 +878,11 @@ export const ExplorerSidebar: React.FC = () => {
             ) : (
               <>
                 <span style={{ width: 13 }} />
-                <FileCode2 size={14} color="#38bdf8" />
+                {openingFileStatus?.localFilePath === node.path ? (
+                  <Loader2 size={13.5} className="hmw-spin" color="#38bdf8" />
+                ) : (
+                  <FileCode2 size={14} color="#38bdf8" />
+                )}
               </>
             )}
             <span
@@ -1055,7 +1069,15 @@ export const ExplorerSidebar: React.FC = () => {
           }}
           title="Fokus Layar Penuh pada Remote Browser (SFTP / FTPS)"
         >
-          <Server size={12} />
+          {remoteLoading ? (
+            <Loader2
+              size={12}
+              className="hmw-spin"
+              color={explorerViewMode === 'remote' ? '#fff' : '#38bdf8'}
+            />
+          ) : (
+            <Server size={12} />
+          )}
           <span>Remote ({connections.length})</span>
         </button>
       </div>
@@ -1124,12 +1146,32 @@ export const ExplorerSidebar: React.FC = () => {
                     title="Segarkan Pohon File Lokal"
                     onClick={() => void refreshTree()}
                   >
-                    <RefreshCw size={13} />
+                    <RefreshCw size={13} className={localTreeLoading ? 'hmw-spin' : undefined} />
                   </button>
                 </>
               )}
             </div>
           </div>
+
+          {localTreeLoading && (
+            <div style={{ flexShrink: 0 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '4px 8px',
+                  fontSize: 11,
+                  color: '#7dd3fc',
+                  background: 'rgba(56, 189, 248, 0.08)'
+                }}
+              >
+                <Loader2 size={12} className="hmw-spin" color="#38bdf8" />
+                <span>Memindai folder lokal...</span>
+              </div>
+              <div className="hmw-progress-indeterminate" />
+            </div>
+          )}
 
           {creatingLocal && (
             <form
@@ -1439,7 +1481,7 @@ export const ExplorerSidebar: React.FC = () => {
                     title="Muat Ulang Direktori Server"
                     onClick={() => void browseRemoteDir(remoteSubPath)}
                   >
-                    <RefreshCw size={13} />
+                    <RefreshCw size={13} className={remoteLoading ? 'hmw-spin' : undefined} />
                   </button>
                 </>
               )}
@@ -1795,9 +1837,51 @@ export const ExplorerSidebar: React.FC = () => {
                 </div>
               )}
 
-              {remoteLoading ? (
-                <div style={{ padding: 10, color: 'var(--text-muted)' }}>
-                  Menghubungi server {activeConn.name} ({activeConn.host}:{activeConn.port})...
+              {(remoteLoading || Boolean(openingFileStatus?.remoteRelativePath)) && (
+                <div
+                  style={{
+                    margin: '2px 6px 6px',
+                    borderRadius: 7,
+                    overflow: 'hidden',
+                    background: 'rgba(56, 189, 248, 0.11)',
+                    border: '1px solid rgba(56, 189, 248, 0.35)'
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 7,
+                      padding: '5px 8px',
+                      fontSize: 11,
+                      fontWeight: 600,
+                      color: '#7dd3fc'
+                    }}
+                  >
+                    <Loader2 size={12.5} className="hmw-spin" color="#38bdf8" />
+                    <span
+                      style={{
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      {openingFileStatus?.remoteRelativePath
+                        ? `Mengunduh & membuka ${openingFileStatus.label}...`
+                        : remoteLoadingLabel ||
+                          `Menghubungi server ${activeConn.name} (${activeConn.host}:${activeConn.port})...`}
+                    </span>
+                  </div>
+                  <div className="hmw-progress-indeterminate" />
+                </div>
+              )}
+
+              {remoteLoading && remoteEntries.length === 0 ? (
+                <div style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 7 }}>
+                  <div className="hmw-skeleton-bar" style={{ height: 18, width: '78%' }} />
+                  <div className="hmw-skeleton-bar" style={{ height: 18, width: '62%' }} />
+                  <div className="hmw-skeleton-bar" style={{ height: 18, width: '85%' }} />
+                  <div className="hmw-skeleton-bar" style={{ height: 18, width: '54%' }} />
                 </div>
               ) : remoteConnectionStatus === 'error' ? (
                 <div
@@ -1902,12 +1986,20 @@ export const ExplorerSidebar: React.FC = () => {
                     );
                   }
 
+                  const isRowLoadingDir =
+                    entry.isDirectory && remoteLoading && clickedRemoteDir === entry.relativePath;
+                  const isRowOpeningFile =
+                    !entry.isDirectory &&
+                    openingFileStatus?.remoteRelativePath === entry.relativePath;
+
                   return (
                     <div
                       key={entry.relativePath}
-                      className={`tree-row ${isSelectedRemote ? 'selected' : ''}`}
+                      className={`tree-row ${
+                        isSelectedRemote || isRowLoadingDir || isRowOpeningFile ? 'selected' : ''
+                      }`}
                       style={{
-                        opacity: isCutRemote ? 0.55 : 1,
+                        opacity: isCutRemote ? 0.55 : remoteLoading && !isRowLoadingDir ? 0.62 : 1,
                         ...(entry.isDirectory && dragOverSubPath === entry.relativePath
                           ? {
                               outline: '1px dashed #38bdf8',
@@ -1947,7 +2039,9 @@ export const ExplorerSidebar: React.FC = () => {
                           : 'Klik untuk langsung mengedit di server (Ctrl+S simpan ke server, Ctrl+X/C/V untuk pindah/salin)'
                       }
                     >
-                      {entry.isDirectory ? (
+                      {isRowLoadingDir || isRowOpeningFile ? (
+                        <Loader2 size={13.5} className="hmw-spin" color="#38bdf8" />
+                      ) : entry.isDirectory ? (
                         <Folder size={14} color="#fb923c" />
                       ) : (
                         <FileCode2 size={14} color="#38bdf8" />
@@ -1962,6 +2056,19 @@ export const ExplorerSidebar: React.FC = () => {
                       >
                         {entry.name}
                       </span>
+                      {(isRowLoadingDir || isRowOpeningFile) && (
+                        <span
+                          style={{
+                            fontSize: 10,
+                            fontWeight: 700,
+                            color: '#7dd3fc',
+                            marginRight: 4,
+                            flexShrink: 0
+                          }}
+                        >
+                          {isRowLoadingDir ? 'Membuka...' : 'Mengunduh...'}
+                        </span>
+                      )}
                       {entry.permissions && (
                         <span
                           style={{
