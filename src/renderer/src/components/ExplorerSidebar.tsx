@@ -9,6 +9,7 @@ import {
   CloudUpload,
   Columns2,
   Copy,
+  CopyPlus,
   CornerDownRight,
   FileCode2,
   FilePlus2,
@@ -64,6 +65,13 @@ type ExplorerClipboardItem =
       isDirectory: boolean;
     };
 
+function suggestDuplicateName(rawName: string, isDirectory: boolean): string {
+  if (isDirectory) return `${rawName}_copy`;
+  const dotIdx = rawName.lastIndexOf('.');
+  if (dotIdx <= 0) return `${rawName}_copy`;
+  return `${rawName.slice(0, dotIdx)}_copy${rawName.slice(dotIdx)}`;
+}
+
 export const ExplorerSidebar: React.FC = () => {
   const {
     projects,
@@ -111,6 +119,9 @@ export const ExplorerSidebar: React.FC = () => {
   const [newLocalName, setNewLocalName] = useState('');
   const [renamingLocalPath, setRenamingLocalPath] = useState<string | null>(null);
   const [renameLocalValue, setRenameLocalValue] = useState('');
+  const [duplicatingLocalNode, setDuplicatingLocalNode] = useState<FileNode | null>(null);
+  const [dupLocalName, setDupLocalName] = useState('');
+  const [dupLocalBusy, setDupLocalBusy] = useState(false);
   const [selectedLocalNode, setSelectedLocalNode] = useState<FileNode | null>(null);
   const [localContextMenu, setLocalContextMenu] = useState<LocalContextMenuState | null>(null);
 
@@ -136,6 +147,9 @@ export const ExplorerSidebar: React.FC = () => {
   const [newRemoteName, setNewRemoteName] = useState('');
   const [renamingRemoteRelPath, setRenamingRemoteRelPath] = useState<string | null>(null);
   const [renameRemoteValue, setRenameRemoteValue] = useState('');
+  const [duplicatingRemoteEntry, setDuplicatingRemoteEntry] = useState<RemoteEntry | null>(null);
+  const [dupRemoteName, setDupRemoteName] = useState('');
+  const [dupRemoteBusy, setDupRemoteBusy] = useState(false);
   const [remoteBusy, setRemoteBusy] = useState(false);
   const [selectedRemoteEntry, setSelectedRemoteEntry] = useState<RemoteEntry | null>(null);
   const [contextMenu, setContextMenu] = useState<RemoteContextMenuState | null>(null);
@@ -374,6 +388,10 @@ export const ExplorerSidebar: React.FC = () => {
       e.preventDefault();
       e.stopPropagation();
       void handlePasteToLocalDir();
+    } else if ((k === 'd' || e.code === 'KeyD') && selectedLocalNode) {
+      e.preventDefault();
+      e.stopPropagation();
+      startDuplicateLocal(selectedLocalNode);
     }
   };
 
@@ -395,6 +413,101 @@ export const ExplorerSidebar: React.FC = () => {
       e.preventDefault();
       e.stopPropagation();
       void handlePasteToRemoteDir();
+    } else if ((k === 'd' || e.code === 'KeyD') && selectedRemoteEntry) {
+      e.preventDefault();
+      e.stopPropagation();
+      startDuplicateRemote(selectedRemoteEntry);
+    }
+  };
+
+  const startDuplicateLocal = (node: FileNode, e?: React.MouseEvent): void => {
+    e?.stopPropagation();
+    setCreatingLocal(null);
+    setRenamingLocalPath(null);
+    setDuplicatingLocalNode(node);
+    setDupLocalName(suggestDuplicateName(node.name, node.isDirectory));
+  };
+
+  const handleDuplicateLocalSubmit = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    if (!duplicatingLocalNode || !workspacePath || dupLocalBusy) return;
+    const targetName = dupLocalName.trim();
+    if (!targetName) return;
+
+    setDupLocalBusy(true);
+    try {
+      const res = await window.aptana.workspace.duplicateEntry(
+        duplicatingLocalNode.path,
+        targetName
+      );
+      await refreshTree();
+      if (res.isDirectory) {
+        if (!expandedDirs[res.destinationPath]) {
+          toggleDirExpanded(res.destinationPath);
+        }
+      } else {
+        const rel = res.destinationPath
+          .slice(workspacePath.length)
+          .replace(/^[/\\]+/, '')
+          .replace(/\\/g, '/');
+        await openFileInTab(res.destinationPath, rel);
+      }
+      showToast(
+        `${res.isDirectory ? 'Folder' : 'File'} lokal diduplikasi: ${duplicatingLocalNode.name} → ${res.destinationName}`
+      );
+      setDuplicatingLocalNode(null);
+      setDupLocalName('');
+    } catch (err) {
+      showToast(
+        `Gagal menduplikasi: ${err instanceof Error ? err.message : String(err)}`
+      );
+    } finally {
+      setDupLocalBusy(false);
+    }
+  };
+
+  const startDuplicateRemote = (entry: RemoteEntry, e?: React.MouseEvent): void => {
+    e?.stopPropagation();
+    if (!selectedConnectionId) return;
+    setRemoteExpanded(true);
+    setCreatingRemote(null);
+    setRenamingRemoteRelPath(null);
+    setChmodTarget(null);
+    setDuplicatingRemoteEntry(entry);
+    setDupRemoteName(suggestDuplicateName(entry.name, entry.isDirectory));
+  };
+
+  const handleDuplicateRemoteSubmit = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    if (!selectedConnectionId || !duplicatingRemoteEntry || dupRemoteBusy) return;
+    const targetName = dupRemoteName.trim();
+    if (!targetName) return;
+
+    setDupRemoteBusy(true);
+    setRemoteBusy(true);
+    try {
+      const res = await window.aptana.connections.duplicateRemoteEntry(
+        selectedConnectionId,
+        duplicatingRemoteEntry.relativePath,
+        duplicatingRemoteEntry.isDirectory,
+        targetName
+      );
+      await browseRemoteDir(remoteSubPath);
+      if (!duplicatingRemoteEntry.isDirectory) {
+        await openRemoteFileInTab(selectedConnectionId, res.destRelativePath);
+      }
+      showToast(
+        `${duplicatingRemoteEntry.isDirectory ? 'Folder' : 'File'} remote diduplikasi: ${duplicatingRemoteEntry.name} → ${res.destName}`
+      );
+      setDuplicatingRemoteEntry(null);
+      setDupRemoteName('');
+    } catch (err) {
+      showToast(
+        `Gagal menduplikasi di server: ${err instanceof Error ? err.message : String(err)}`
+      );
+    } finally {
+      setDupRemoteBusy(false);
+      setRemoteBusy(false);
     }
   };
 
@@ -869,7 +982,9 @@ export const ExplorerSidebar: React.FC = () => {
             {node.isDirectory ? (
               <>
                 {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                {isExpanded ? (
+                {dupLocalBusy && duplicatingLocalNode?.path === node.path ? (
+                  <Loader2 size={13.5} className="hmw-spin" color="#38bdf8" />
+                ) : isExpanded ? (
                   <FolderOpen size={14} color="#f97316" />
                 ) : (
                   <Folder size={14} color="#f97316" />
@@ -936,6 +1051,18 @@ export const ExplorerSidebar: React.FC = () => {
                   <CloudUpload size={13} />
                 </button>
               )}
+              <button
+                className="btn-ghost"
+                style={{ border: 'none', padding: 2 }}
+                title={
+                  node.isDirectory
+                    ? 'Duplikasi Folder beserta seluruh isinya (Ctrl+D)'
+                    : 'Duplikasi File (Ctrl+D)'
+                }
+                onClick={(e) => startDuplicateLocal(node, e)}
+              >
+                <CopyPlus size={12} color="#38bdf8" />
+              </button>
               <button
                 className="btn-ghost"
                 style={{ border: 'none', padding: 2 }}
@@ -1171,6 +1298,66 @@ export const ExplorerSidebar: React.FC = () => {
               </div>
               <div className="hmw-progress-indeterminate" />
             </div>
+          )}
+
+          {duplicatingLocalNode && (
+            <form
+              onSubmit={(e) => void handleDuplicateLocalSubmit(e)}
+              style={{
+                padding: 8,
+                background: 'var(--bg-elevated)',
+                borderBottom: '1px solid var(--border-subtle)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+                flexShrink: 0
+              }}
+            >
+              <div style={{ fontSize: 11, color: '#38bdf8', fontWeight: 700 }}>
+                ⧉ Duplikasi {duplicatingLocalNode.isDirectory ? 'Folder' : 'File'} Lokal &quot;
+                {duplicatingLocalNode.name}&quot; menjadi:
+              </div>
+              <div style={{ display: 'flex', gap: 5 }}>
+                <input
+                  autoFocus
+                  onFocus={(e) => e.currentTarget.select()}
+                  disabled={dupLocalBusy}
+                  value={dupLocalName}
+                  onChange={(e) => setDupLocalName(e.target.value)}
+                  placeholder="Nama folder/file hasil duplikasi"
+                  style={{ flex: 1 }}
+                />
+                <button type="submit" className="btn btn-accent" disabled={dupLocalBusy || !dupLocalName.trim()}>
+                  {dupLocalBusy ? (
+                    <>
+                      <Loader2 size={12} className="hmw-spin" />
+                      <span>Menduplikasi...</span>
+                    </>
+                  ) : (
+                    <span>Duplikat</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={dupLocalBusy}
+                  onClick={() => {
+                    setDuplicatingLocalNode(null);
+                    setDupLocalName('');
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+              {dupLocalBusy && (
+                <div>
+                  <div style={{ fontSize: 10.5, color: '#7dd3fc', marginBottom: 4 }}>
+                    Menyalin seluruh isi {duplicatingLocalNode.isDirectory ? 'folder' : 'file'} ke &quot;{dupLocalName.trim()}&quot;...
+                  </div>
+                  <div className="hmw-progress-indeterminate" />
+                </div>
+              )}
+            </form>
           )}
 
           {creatingLocal && (
@@ -1554,6 +1741,69 @@ export const ExplorerSidebar: React.FC = () => {
               </button>
             </div>
           )}
+
+      {isRemoteBodyOpen && duplicatingRemoteEntry && activeConn && (
+        <form
+          onSubmit={(e) => void handleDuplicateRemoteSubmit(e)}
+          style={{
+            padding: 8,
+            background: 'var(--bg-elevated)',
+            borderBottom: '1px solid var(--border-subtle)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6,
+            flexShrink: 0
+          }}
+        >
+          <div style={{ fontSize: 11, color: '#38bdf8', fontWeight: 700 }}>
+            ⧉ Duplikasi {duplicatingRemoteEntry.isDirectory ? 'Folder' : 'File'} di Server ({activeConn.name}): &quot;{duplicatingRemoteEntry.name}&quot; menjadi:
+          </div>
+          <div style={{ display: 'flex', gap: 5 }}>
+            <input
+              autoFocus
+              onFocus={(e) => e.currentTarget.select()}
+              disabled={dupRemoteBusy}
+              value={dupRemoteName}
+              onChange={(e) => setDupRemoteName(e.target.value)}
+              placeholder="Nama folder/file baru di server"
+              style={{ flex: 1 }}
+            />
+            <button
+              type="submit"
+              className="btn btn-accent"
+              disabled={dupRemoteBusy || !dupRemoteName.trim()}
+            >
+              {dupRemoteBusy ? (
+                <>
+                  <Loader2 size={12} className="hmw-spin" />
+                  <span>Menduplikasi...</span>
+                </>
+              ) : (
+                <span>Duplikat</span>
+              )}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={dupRemoteBusy}
+              onClick={() => {
+                setDuplicatingRemoteEntry(null);
+                setDupRemoteName('');
+              }}
+            >
+              ✕
+            </button>
+          </div>
+          {dupRemoteBusy && (
+            <div>
+              <div style={{ fontSize: 10.5, color: '#7dd3fc', marginBottom: 4 }}>
+                Menduplikasi {duplicatingRemoteEntry.isDirectory ? 'folder beserta isinya' : 'file'} &quot;{duplicatingRemoteEntry.name}&quot; → &quot;{dupRemoteName.trim()}&quot; di {activeConn.name}...
+              </div>
+              <div className="hmw-progress-indeterminate" />
+            </div>
+          )}
+        </form>
+      )}
 
       {isRemoteBodyOpen && creatingRemote && activeConn && (
         <form
@@ -1991,12 +2241,17 @@ export const ExplorerSidebar: React.FC = () => {
                   const isRowOpeningFile =
                     !entry.isDirectory &&
                     openingFileStatus?.remoteRelativePath === entry.relativePath;
+                  const isRowDuplicating =
+                    dupRemoteBusy &&
+                    duplicatingRemoteEntry?.relativePath === entry.relativePath;
 
                   return (
                     <div
                       key={entry.relativePath}
                       className={`tree-row ${
-                        isSelectedRemote || isRowLoadingDir || isRowOpeningFile ? 'selected' : ''
+                        isSelectedRemote || isRowLoadingDir || isRowOpeningFile || isRowDuplicating
+                          ? 'selected'
+                          : ''
                       }`}
                       style={{
                         opacity: isCutRemote ? 0.55 : remoteLoading && !isRowLoadingDir ? 0.62 : 1,
@@ -2039,7 +2294,7 @@ export const ExplorerSidebar: React.FC = () => {
                           : 'Klik untuk langsung mengedit di server (Ctrl+S simpan ke server, Ctrl+X/C/V untuk pindah/salin)'
                       }
                     >
-                      {isRowLoadingDir || isRowOpeningFile ? (
+                      {isRowLoadingDir || isRowOpeningFile || isRowDuplicating ? (
                         <Loader2 size={13.5} className="hmw-spin" color="#38bdf8" />
                       ) : entry.isDirectory ? (
                         <Folder size={14} color="#fb923c" />
@@ -2056,7 +2311,7 @@ export const ExplorerSidebar: React.FC = () => {
                       >
                         {entry.name}
                       </span>
-                      {(isRowLoadingDir || isRowOpeningFile) && (
+                      {(isRowLoadingDir || isRowOpeningFile || isRowDuplicating) && (
                         <span
                           style={{
                             fontSize: 10,
@@ -2066,7 +2321,11 @@ export const ExplorerSidebar: React.FC = () => {
                             flexShrink: 0
                           }}
                         >
-                          {isRowLoadingDir ? 'Membuka...' : 'Mengunduh...'}
+                          {isRowDuplicating
+                            ? 'Menduplikasi...'
+                            : isRowLoadingDir
+                              ? 'Membuka...'
+                              : 'Mengunduh...'}
                         </span>
                       )}
                       {entry.permissions && (
@@ -2129,6 +2388,18 @@ export const ExplorerSidebar: React.FC = () => {
                             </button>
                           </>
                         )}
+                        <button
+                          className="btn-ghost"
+                          style={{ border: 'none', padding: 2 }}
+                          title={
+                            entry.isDirectory
+                              ? 'Duplikasi Folder di Server beserta seluruh isinya (Ctrl+D)'
+                              : 'Duplikasi File di Server (Ctrl+D)'
+                          }
+                          onClick={(e) => startDuplicateRemote(entry, e)}
+                        >
+                          <CopyPlus size={12} color="#38bdf8" />
+                        </button>
                         <button
                           className="btn-ghost"
                           style={{ border: 'none', padding: 2 }}
@@ -2236,6 +2507,19 @@ export const ExplorerSidebar: React.FC = () => {
               >
                 <Copy size={13} color="#38bdf8" />
                 <span>Salin (Ctrl+C)</span>
+              </div>
+              <div
+                className="tree-row"
+                onClick={() => {
+                  const target = localContextMenu.node!;
+                  setLocalContextMenu(null);
+                  startDuplicateLocal(target);
+                }}
+              >
+                <CopyPlus size={13} color="#38bdf8" />
+                <span>
+                  Duplikasi {localContextMenu.node.isDirectory ? 'Folder' : 'File'}... (Ctrl+D)
+                </span>
               </div>
             </>
           )}
@@ -2395,6 +2679,19 @@ export const ExplorerSidebar: React.FC = () => {
               >
                 <Copy size={13} color="#38bdf8" />
                 <span>Salin (Ctrl+C)</span>
+              </div>
+              <div
+                className="tree-row"
+                onClick={() => {
+                  const target = contextMenu.entry!;
+                  setContextMenu(null);
+                  startDuplicateRemote(target);
+                }}
+              >
+                <CopyPlus size={13} color="#38bdf8" />
+                <span>
+                  Duplikasi {contextMenu.entry.isDirectory ? 'Folder' : 'File'} di Server... (Ctrl+D)
+                </span>
               </div>
             </>
           )}

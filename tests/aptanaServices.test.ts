@@ -4270,4 +4270,77 @@ $sql = "select * from keluhan "
     expect(explorerSrc).toContain('openingFileStatus');
     expect(editorSrc).toContain('openingFileStatus');
   });
+
+  it('WorkspaceService.duplicateEntry & ConnectionManager.duplicateRemoteEntry menduplikasi folder bersarang secara utuh (lokal & remote) dengan proteksi anti-timpa', async () => {
+    const wsSvc = new WorkspaceService();
+    const localRoot = join(tempRoot, 'dup-local');
+    const srcFolder = join(localRoot, 'modul', 'pegawai');
+    await mkdir(join(srcFolder, 'sub'), { recursive: true });
+    await writeFile(join(srcFolder, 'pegawai_idx.php'), '<?php echo "IDX";', 'utf8');
+    await writeFile(join(srcFolder, 'sub', 'helper.php'), '<?php echo "HELPER";', 'utf8');
+
+    // 1. Duplikasi folder lokal dengan nama kustom
+    const localCustom = await wsSvc.duplicateEntry(srcFolder, 'cuti_pegawai');
+    expect(localCustom.isDirectory).toBe(true);
+    expect(localCustom.destinationName).toBe('cuti_pegawai');
+    expect(await readFile(join(localRoot, 'modul', 'cuti_pegawai', 'pegawai_idx.php'), 'utf8')).toBe(
+      '<?php echo "IDX";'
+    );
+    expect(
+      await readFile(join(localRoot, 'modul', 'cuti_pegawai', 'sub', 'helper.php'), 'utf8')
+    ).toBe('<?php echo "HELPER";');
+
+    // 2. Duplikasi folder lokal otomatis (_copy) & tolak penimpaan folder yang sudah ada
+    const localAuto = await wsSvc.duplicateEntry(srcFolder);
+    expect(localAuto.destinationName).toBe('pegawai_copy');
+    await expect(wsSvc.duplicateEntry(srcFolder, 'cuti_pegawai')).rejects.toThrow(/sudah ada/i);
+
+    // 3. Duplikasi folder pada koneksi Remote
+    const remoteRoot = join(tempRoot, 'dup-remote-server');
+    const connDir = join(tempRoot, 'dup-conn-userdata');
+    await mkdir(join(remoteRoot, 'modul', 'jabatan', 'views'), { recursive: true });
+    await writeFile(
+      join(remoteRoot, 'modul', 'jabatan', 'jabatan_form.php'),
+      '<?php echo "FORM";',
+      'utf8'
+    );
+    await writeFile(
+      join(remoteRoot, 'modul', 'jabatan', 'views', 'card.php'),
+      '<div>CARD</div>',
+      'utf8'
+    );
+
+    const connMgr = new ConnectionManager(connDir, new FallbackAesVault('dup-test'));
+    const prof = await connMgr.save({
+      profile: {
+        name: 'Remote Target Server',
+        protocol: 'local',
+        host: '127.0.0.1',
+        port: 22,
+        username: 'hmw',
+        authType: 'password',
+        remotePath: remoteRoot,
+        keepSynchronized: false,
+        ignorePatterns: []
+      }
+    });
+
+    const remCustom = await connMgr.duplicateRemoteEntry(
+      prof.id,
+      'modul/jabatan',
+      true,
+      'jabatan_baru'
+    );
+    expect(remCustom.destRelativePath).toBe('modul/jabatan_baru');
+    expect(remCustom.destName).toBe('jabatan_baru');
+    expect(
+      await readFile(join(remoteRoot, 'modul', 'jabatan_baru', 'views', 'card.php'), 'utf8')
+    ).toBe('<div>CARD</div>');
+
+    const remAuto = await connMgr.duplicateRemoteEntry(prof.id, 'modul/jabatan', true);
+    expect(remAuto.destName).toBe('jabatan_copy');
+    await expect(
+      connMgr.duplicateRemoteEntry(prof.id, 'modul/jabatan', true, 'jabatan_baru')
+    ).rejects.toThrow(/sudah ada/i);
+  });
 });

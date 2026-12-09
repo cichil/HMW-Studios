@@ -215,6 +215,60 @@ export class WorkspaceService {
     return { destinationPath: dest };
   }
 
+  async duplicateEntry(
+    sourcePath: string,
+    customNewName?: string
+  ): Promise<{ destinationPath: string; destinationName: string; isDirectory: boolean }> {
+    const src = resolve(sourcePath);
+    const st = await stat(src);
+    const isDir = st.isDirectory();
+    const parentDir = dirname(src);
+    const rawName = basename(src);
+
+    let dest: string;
+    const cleanedCustom = (customNewName ?? '')
+      .trim()
+      .replace(/\\/g, '/')
+      .replace(/^\/+|\/+$/g, '');
+
+    if (cleanedCustom) {
+      if (cleanedCustom.split('/').some((seg) => seg === '..' || seg === '.')) {
+        throw new Error('Nama target duplikasi tidak boleh mengandung ".." atau ".".');
+      }
+      dest = resolve(parentDir, cleanedCustom);
+      const srcNorm = src.replace(/\\/g, '/').toLowerCase();
+      const destNorm = dest.replace(/\\/g, '/').toLowerCase();
+      if (srcNorm === destNorm) {
+        throw new Error('Nama hasil duplikasi harus berbeda dari nama aslinya.');
+      }
+      if (isDir && (destNorm + '/').startsWith(srcNorm + '/')) {
+        throw new Error('Tidak dapat menduplikasi folder ke dalam dirinya sendiri.');
+      }
+      if (existsSync(dest)) {
+        throw new Error(
+          `${isDir ? 'Folder' : 'File'} "${basename(dest)}" sudah ada di direktori tujuan.`
+        );
+      }
+    } else {
+      const ext = isDir ? '' : extname(rawName);
+      const stem = ext ? rawName.slice(0, -ext.length) : rawName;
+      let idx = 1;
+      do {
+        const suffix = idx === 1 ? '_copy' : `_copy${idx}`;
+        dest = join(parentDir, `${stem}${suffix}${ext}`);
+        idx += 1;
+      } while (existsSync(dest));
+    }
+
+    await mkdir(dirname(dest), { recursive: true });
+    await cp(src, dest, { recursive: true, force: false, errorOnExist: true });
+    return {
+      destinationPath: dest,
+      destinationName: basename(dest),
+      isDirectory: isDir
+    };
+  }
+
   async searchInFiles(
     rootPath: string,
     query: string,

@@ -1129,7 +1129,7 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   },
   appUpdateState: {
     phase: 'idle',
-    currentVersion: '4.0.3',
+    currentVersion: '4.0.4',
     canAutoInstall: false
   },
   updateBannerDismissed: false,

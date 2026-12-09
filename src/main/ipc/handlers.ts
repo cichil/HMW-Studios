@@ -367,6 +367,11 @@ export function registerIpcHandlers(): RegisteredBackendServices {
       workspace.copyOrMoveEntry(sourcePath, targetDirPath, mode)
   );
   ipcMain.handle(
+    'workspace:duplicateEntry',
+    (_e, sourcePath: string, customNewName?: string) =>
+      workspace.duplicateEntry(sourcePath, customNewName)
+  );
+  ipcMain.handle(
     'workspace:searchInFiles',
     (_e, folderPath: string, query: string, caseSensitive?: boolean) =>
       workspace.searchInFiles(folderPath, query, caseSensitive)
@@ -818,6 +823,65 @@ export function registerIpcHandlers(): RegisteredBackendServices {
         message: `[Remote ${mode === 'cut' ? 'Cut/Move' : 'Copy'}] ${sourceRelativePath} → ${res.destRelativePath}`
       });
       return res;
+    }
+  );
+  ipcMain.handle(
+    'connections:duplicateRemoteEntry',
+    async (
+      _e,
+      id: string,
+      sourceRelativePath: string,
+      isDirectory: boolean,
+      customNewName?: string
+    ) => {
+      const t0 = Date.now();
+      emitIslandActivity({
+        id: `dup-remote-${id}`,
+        tone: 'sync',
+        badge: 'DUPLIKAT',
+        title: `Menduplikasi ${isDirectory ? 'folder' : 'file'} di server...`,
+        subtitle: sourceRelativePath,
+        busy: true
+      });
+      try {
+        const res = await connections.duplicateRemoteEntry(
+          id,
+          sourceRelativePath,
+          isDirectory,
+          customNewName
+        );
+        const durMs = Math.max(1, Date.now() - t0);
+        broadcast('sync:transferLog', {
+          id: `xfer-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          connectionId: id,
+          connectionName: 'Remote Duplicate',
+          direction: 'info',
+          relativePath: res.destRelativePath,
+          status: 'success',
+          message: `[Duplikat Remote ${res.method.toUpperCase()} • ${durMs} ms] ${sourceRelativePath} → ${res.destRelativePath}`
+        });
+        emitIslandActivity({
+          id: `dup-remote-${id}`,
+          tone: 'success',
+          badge: 'DUPLIKAT',
+          title: `${isDirectory ? 'Folder' : 'File'} diduplikasi (${durMs} ms)`,
+          subtitle: `${sourceRelativePath} → ${res.destName}`,
+          busy: false
+        });
+        return res;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        emitIslandActivity({
+          id: `dup-remote-${id}`,
+          tone: 'error',
+          badge: 'DUPLIKAT GAGAL',
+          title: `Gagal menduplikasi ${sourceRelativePath}`,
+          subtitle: msg,
+          busy: false
+        });
+        throw err;
+      }
     }
   );
   ipcMain.handle(

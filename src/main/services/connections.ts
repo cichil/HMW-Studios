@@ -5,7 +5,7 @@ import {
   scryptSync
 } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import {
   cpus,
   freemem,
@@ -56,7 +56,11 @@ import { FtpTransferDriver } from './ftpDriver';
 import { LocalFolderTransferDriver } from './localSyncDriver';
 import { extractPhpSymbolsFromSource } from './phpService';
 import { openSshClient, SftpTransferDriver } from './sftpDriver';
-import type { DecryptedSecrets, RemoteTransferDriver } from './transferTypes';
+import {
+  joinPosixRemote,
+  type DecryptedSecrets,
+  type RemoteTransferDriver
+} from './transferTypes';
 
 export interface SecretVaultAdapter {
   encrypt(plainText: string): string;
@@ -1522,6 +1526,168 @@ export class ConnectionManager {
         await this.deleteRemoteEntry(sourceId, cleanSrc, isDirectory);
       }
       return { destRelativePath: destRel, transferred: up.uploaded };
+    } finally {
+      await rm(stageRoot, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  async duplicateRemoteEntry(
+    id: string,
+    sourceRelativePath: string,
+    isDirectory: boolean,
+    customNewName?: string
+  ): Promise<{
+    destRelativePath: string;
+    destName: string;
+    transferred: number;
+    method: 'local-cp' | 'ssh-cp' | 'transfer';
+  }> {
+    const cleanSrc = sourceRelativePath
+      .replace(/\\/g, '/')
+      .replace(/^\/+|\/+$/g, '');
+    if (!cleanSrc) {
+      throw new Error('Path sumber remote untuk duplikasi tidak boleh kosong.');
+    }
+
+    const rawParent = posix.dirname(cleanSrc);
+    const parentSubDir = rawParent === '.' ? '' : rawParent.replace(/^\/+|\/+$/g, '');
+    const srcBaseName = posix.basename(cleanSrc);
+
+    const cleanedCustom = (customNewName ?? '')
+      .trim()
+      .replace(/\\/g, '/')
+      .replace(/^\/+|\/+$/g, '');
+
+    let destRel: string;
+    if (cleanedCustom) {
+      if (cleanedCustom.split('/').some((seg) => seg === '..' || seg === '.')) {
+        throw new Error('Nama target duplikasi tidak boleh mengandung ".." atau ".".');
+      }
+      destRel = parentSubDir ? `${parentSubDir}/${cleanedCustom}` : cleanedCustom;
+    } else {
+      const siblings = await this.listRemoteDir(id, parentSubDir);
+      const existingLower = new Set(siblings.map((s) => s.name.toLowerCase()));
+      const ext = isDirectory ? '' : posix.extname(srcBaseName);
+      const stem = ext ? srcBaseName.slice(0, -ext.length) : srcBaseName;
+      let candidate = `${stem}_copy${ext}`;
+      let idx = 2;
+      while (existingLower.has(candidate.toLowerCase())) {
+        candidate = `${stem}_copy${idx}${ext}`;
+        idx += 1;
+      }
+      destRel = parentSubDir ? `${parentSubDir}/${candidate}` : candidate;
+    }
+
+    if (destRel.toLowerCase() === cleanSrc.toLowerCase()) {
+      throw new Error('Nama hasil duplikasi harus berbeda dari nama aslinya.');
+    }
+    if (isDirectory && (destRel.toLowerCase() + '/').startsWith(cleanSrc.toLowerCase() + '/')) {
+      throw new Error('Tidak dapat menduplikasi folder remote ke dalam dirinya sendiri.');
+    }
+
+    const destParentRaw = posix.dirname(destRel);
+    const destParentDir = destParentRaw === '.' ? '' : destParentRaw.replace(/^\/+|\/+$/g, '');
+    const destName = posix.basename(destRel);
+
+    // Pastikan nama tujuan belum dipakai di server agar tidak menimpa data yang sudah ada
+    let destSiblings: RemoteEntry[] = [];
+    try {
+      destSiblings = await this.listRemoteDir(id, destParentDir);
+    } catch {
+      destSiblings = [];
+    }
+    if (destSiblings.some((s) => s.name === destName)) {
+      throw new Error(
+        `${isDirectory ? 'Folder' : 'File'} "${destName}" sudah ada di direktori server tujuan.`
+      );
+    }
+
+    const profile = await this.getById(id);
+
+    // 1. Fast path untuk profil Local Target Folder
+    if (profile.protocol === 'local') {
+      const localSrc = resolve(profile.remotePath, cleanSrc);
+      const localDest = resolve(profile.remotePath, destRel);
+      if (existsSync(localDest)) {
+        throw new Error(
+          `${isDirectory ? 'Folder' : 'File'} "${destName}" sudah ada di direktori tujuan.`
+        );
+      }
+      await mkdir(dirname(localDest), { recursive: true });
+      await cp(localSrc, localDest, { recursive: true, force: false, errorOnExist: true });
+      return {
+        destRelativePath: destRel,
+        destName,
+        transferred: 1,
+        method: 'local-cp'
+      };
+    }
+
+    // 2. Fast path server-side SSH `cp -Rp` untuk SFTP (instan tanpa unduh/unggah ratusan file)
+    if (profile.protocol === 'sftp') {
+      try {
+        const secrets = await this.getSecrets(id);
+        const ssh = await openSshClient(profile, secrets);
+        try {
+          const fullSrc = joinPosixRemote(profile.remotePath, cleanSrc).replace(/\/+$/, '');
+          const fullDest = joinPosixRemote(profile.remotePath, destRel).replace(/\/+$/, '');
+          const fullDestParent = posix.dirname(fullDest);
+          const q = (v: string): string => `'${v.replace(/'/g, "'\\''")}'`;
+          const cmd = `mkdir -p -- ${q(fullDestParent)} && cp -Rp -- ${q(fullSrc)} ${q(fullDest)}`;
+
+          const exitCode = await new Promise<number>((resCode, rejCode) => {
+            ssh.exec(cmd, (err, stream) => {
+              if (err) {
+                rejCode(err);
+                return;
+              }
+              stream.on('data', () => {});
+              stream.stderr.on('data', () => {});
+              stream.on('close', (code?: number) => {
+                resCode(typeof code === 'number' ? code : 1);
+              });
+            });
+          });
+
+          if (exitCode === 0) {
+            const verifyList = await this.listRemoteDir(id, destParentDir);
+            if (verifyList.some((s) => s.name === destName)) {
+              return {
+                destRelativePath: destRel,
+                destName,
+                transferred: 1,
+                method: 'ssh-cp'
+              };
+            }
+          }
+        } finally {
+          ssh.end();
+        }
+      } catch {
+        // Akun SFTP-only / chroot tanpa akses shell SSH: lanjut otomatis ke metode transfer rekursif
+      }
+    }
+
+    // 3. Universal Fallback (FTPS / FTP / Chrooted SFTP-only): recursive staging download -> upload
+    const stageRoot = await mkdtemp(join(tmpdir(), 'hmw-rdup-'));
+    try {
+      const dl = await this.downloadEntryToLocalDir(id, cleanSrc, isDirectory, stageRoot, false);
+      let stagedPath = dl.localDestPath;
+      if (basename(stagedPath) !== destName) {
+        const renamedStage = join(stageRoot, destName);
+        await rename(stagedPath, renamedStage);
+        stagedPath = renamedStage;
+      }
+      const up = await this.uploadMultiplePaths(id, [stagedPath], destParentDir);
+      if (up.errors.length > 0) {
+        throw new Error(up.errors[0]);
+      }
+      return {
+        destRelativePath: destRel,
+        destName,
+        transferred: up.uploaded,
+        method: 'transfer'
+      };
     } finally {
       await rm(stageRoot, { recursive: true, force: true }).catch(() => {});
     }

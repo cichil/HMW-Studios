@@ -47,6 +47,8 @@ const api: AptanaBridgeAPI = {
     deleteEntry: (targetPath) => ipcRenderer.invoke('workspace:deleteEntry', targetPath),
     copyOrMoveEntry: (sourcePath, targetDirPath, mode) =>
       ipcRenderer.invoke('workspace:copyOrMoveEntry', sourcePath, targetDirPath, mode),
+    duplicateEntry: (sourcePath, customNewName) =>
+      ipcRenderer.invoke('workspace:duplicateEntry', sourcePath, customNewName),
     searchInFiles: (folderPath, query, caseSensitive) =>
       ipcRenderer.invoke('workspace:searchInFiles', folderPath, query, caseSensitive),
     replaceInFiles: (folderPath, query, replacement, options) =>
@@ -166,6 +168,14 @@ const api: AptanaBridgeAPI = {
         destId,
         targetRemoteSubPath,
         mode
+      ),
+    duplicateRemoteEntry: (id, sourceRelativePath, isDirectory, customNewName) =>
+      ipcRenderer.invoke(
+        'connections:duplicateRemoteEntry',
+        id,
+        sourceRelativePath,
+        isDirectory,
+        customNewName
       ),
     replaceInRemoteFiles: (id, remoteSubPath, query, replacement, options) =>
       ipcRenderer.invoke(

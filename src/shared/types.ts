@@ -1475,6 +1475,10 @@ export interface AptanaBridgeAPI {
       targetDirPath: string,
       mode: 'copy' | 'cut'
     ) => Promise<{ destinationPath: string }>;
+    duplicateEntry: (
+      sourcePath: string,
+      customNewName?: string
+    ) => Promise<{ destinationPath: string; destinationName: string; isDirectory: boolean }>;
     searchInFiles: (folderPath: string, query: string, caseSensitive?: boolean) => Promise<SearchMatch[]>;
     replaceInFiles: (
       folderPath: string,
@@ -1565,6 +1569,17 @@ export interface AptanaBridgeAPI {
       targetRemoteSubPath: string,
       mode: 'copy' | 'cut'
     ) => Promise<{ destRelativePath: string; transferred: number }>;
+    duplicateRemoteEntry: (
+      id: string,
+      sourceRelativePath: string,
+      isDirectory: boolean,
+      customNewName?: string
+    ) => Promise<{
+      destRelativePath: string;
+      destName: string;
+      transferred: number;
+      method: 'local-cp' | 'ssh-cp' | 'transfer';
+    }>;
     replaceInRemoteFiles: (
       id: string,
       remoteSubPath: string,
