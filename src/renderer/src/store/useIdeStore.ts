@@ -1129,7 +1129,7 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   },
   appUpdateState: {
     phase: 'idle',
-    currentVersion: '4.0.5',
+    currentVersion: '4.0.6',
     canAutoInstall: false
   },
   updateBannerDismissed: false,
@@ -4503,8 +4503,8 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   setAppUpdateState: (next) => {
     const prev = get().appUpdateState;
     const shouldReopenBanner =
-      (next.phase === 'available' &&
-        (prev.phase !== 'available' || prev.latestVersion !== next.latestVersion)) ||
+      ((next.phase === 'available' || next.phase === 'downloading') &&
+        prev.latestVersion !== next.latestVersion) ||
       (next.phase === 'downloaded' && prev.phase !== 'downloaded');
     set((s) => ({
       appUpdateState: next,
@@ -4520,8 +4520,12 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       const st = await window.aptana.updater.checkForUpdates();
       get().setAppUpdateState(st);
       if (!silent) {
-        if (st.phase === 'available' && st.latestVersion) {
-          get().showToast(`Pembaruan HMW Studio v${st.latestVersion} tersedia dari GitHub!`);
+        if ((st.phase === 'available' || st.phase === 'downloading') && st.latestVersion) {
+          get().showToast(
+            `Pembaruan HMW Studio v${st.latestVersion} ditemukan — mengunduh otomatis di latar belakang...`
+          );
+        } else if (st.phase === 'downloaded' && st.latestVersion) {
+          get().showToast(`Pembaruan HMW Studio v${st.latestVersion} siap dipasang!`);
         } else if (st.phase === 'up-to-date') {
           get().showToast(`HMW Studio v${st.currentVersion} sudah merupakan versi terbaru.`);
         } else if (st.phase === 'error') {

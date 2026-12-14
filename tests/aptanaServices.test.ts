@@ -4232,6 +4232,25 @@ $sql = "select * from keluhan "
     expect(workflowRaw).toContain('release/latest.yml');
     expect(workflowRaw).toContain('HMW-Studio-Setup-*-x64.exe');
     expect(workflowRaw).toContain('HMW-Studio-win-x64.zip');
+
+    // Pastikan AutoUpdaterService mengaktifkan cek berkala, unduh otomatis latar belakang, & silent install
+    const updaterSvcSrc = await readFile(
+      join(process.cwd(), 'src', 'main', 'services', 'autoUpdaterService.ts'),
+      'utf8'
+    );
+    expect(updaterSvcSrc).toContain('autoUpdater.autoDownload = true');
+    expect(updaterSvcSrc).toContain('autoUpdater.autoInstallOnAppQuit = true');
+    expect(updaterSvcSrc).toContain('PERIODIC_CHECK_INTERVAL_MS');
+    expect(updaterSvcSrc).toContain('autoUpdater.quitAndInstall(true, true)');
+    expect(updaterSvcSrc).toContain('downloadStandaloneSetupExe');
+
+    const appUiSrc = await readFile(
+      join(process.cwd(), 'src', 'renderer', 'src', 'App.tsx'),
+      'utf8'
+    );
+    expect(appUiSrc).toContain('hmw.autoApplyUpdate');
+    expect(appUiSrc).toContain('autoRestartCountdown');
+    expect(appUiSrc).toContain('hasDirtyTabs');
   });
 
   it('Quick Project & Remote Browser Switcher: menyediakan dropdown 1-klik di Toolbar, mode Split/Lokal/Remote di Explorer, & form Buat Proyek Baru + SFTP', async () => {

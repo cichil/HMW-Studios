@@ -464,6 +464,64 @@ export const App: React.FC = () => {
       appUpdateState.phase === 'downloading' ||
       appUpdateState.phase === 'downloaded');
 
+  const hasDirtyTabs = tabs.some((t) => t.content !== t.savedContent);
+
+  const [autoApplyUpdate, setAutoApplyUpdate] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('hmw.autoApplyUpdate') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [autoRestartPostponed, setAutoRestartPostponed] = useState(false);
+  const [autoRestartCountdown, setAutoRestartCountdown] = useState<number | null>(null);
+
+  const toggleAutoApplyUpdate = (): void => {
+    setAutoApplyUpdate((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('hmw.autoApplyUpdate', next ? 'true' : 'false');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    setAutoRestartPostponed(false);
+  }, [appUpdateState.latestVersion]);
+
+  const canRunAutoRestart =
+    appUpdateState.phase === 'downloaded' &&
+    appUpdateState.canAutoInstall &&
+    autoApplyUpdate &&
+    !autoRestartPostponed &&
+    !updateBannerDismissed &&
+    !hasDirtyTabs;
+
+  useEffect(() => {
+    if (!canRunAutoRestart) {
+      setAutoRestartCountdown(null);
+      return;
+    }
+    let remaining = 8;
+    setAutoRestartCountdown(remaining);
+    const timer = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        window.clearInterval(timer);
+        setAutoRestartCountdown(0);
+        void useIdeStore.getState().installAppUpdate();
+      } else {
+        setAutoRestartCountdown(remaining);
+      }
+    }, 1000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [canRunAutoRestart, appUpdateState.latestVersion]);
+
   return (
     <div className="ide-shell">
       <StartupSplash />
@@ -527,9 +585,11 @@ export const App: React.FC = () => {
             >
               <Download size={13.5} />
               {appUpdateState.phase === 'downloaded'
-                ? `Pembaruan HMW Studio v${appUpdateState.latestVersion ?? ''} siap dipasang!`
+                ? autoRestartCountdown !== null
+                  ? `Pembaruan HMW Studio v${appUpdateState.latestVersion ?? ''} selesai — restart otomatis dalam ${autoRestartCountdown} dtk...`
+                  : `Pembaruan HMW Studio v${appUpdateState.latestVersion ?? ''} siap dipasang!`
                 : appUpdateState.phase === 'downloading'
-                  ? `Mengunduh HMW Studio v${appUpdateState.latestVersion ?? ''} (${Math.round(appUpdateState.downloadPercent ?? 0)}%)`
+                  ? `Mengunduh otomatis HMW Studio v${appUpdateState.latestVersion ?? ''} di latar belakang (${Math.round(appUpdateState.downloadPercent ?? 0)}%)`
                   : `Versi baru HMW Studio v${appUpdateState.latestVersion ?? ''} tersedia di GitHub!`}
             </span>
             {appUpdateState.phase === 'downloading' ? (
@@ -554,10 +614,14 @@ export const App: React.FC = () => {
             ) : (
               <span style={{ color: 'var(--text-secondary)', fontSize: 11.5 }}>
                 {appUpdateState.phase === 'downloaded'
-                  ? 'Aplikasi akan restart otomatis untuk menerapkan pembaruan.'
-                  : appUpdateState.canAutoInstall
-                    ? `Versi terpasang v${appUpdateState.currentVersion} → v${appUpdateState.latestVersion}.`
-                    : `Mode Portable (v${appUpdateState.currentVersion}): klik Unduh untuk mengambil Installer / ZIP terbaru.`}
+                  ? autoRestartCountdown !== null
+                    ? 'Memasang secara silent tanpa kehilangan sesi proyek.'
+                    : hasDirtyTabs && autoApplyUpdate && !autoRestartPostponed
+                      ? 'Menunggu Anda menyimpan file belum tersimpan (Ctrl+S) sebelum restart otomatis.'
+                      : 'Otomatis terpasang saat aplikasi ditutup, atau klik Restart Sekarang.'
+                  : appUpdateState.errorMessage
+                    ? appUpdateState.errorMessage
+                    : `Versi terpasang v${appUpdateState.currentVersion} → v${appUpdateState.latestVersion}.`}
               </span>
             )}
           </div>
@@ -575,16 +639,42 @@ export const App: React.FC = () => {
               </button>
             )}
             {appUpdateState.phase === 'downloaded' && (
-              <button
-                type="button"
-                className="btn btn-accent"
-                style={{ padding: '3px 10px', fontSize: 11.5, background: '#10b981', borderColor: '#10b981' }}
-                onClick={() => void installAppUpdate()}
-              >
-                <RefreshCw size={12.5} />
-                <span>Restart &amp; Pasang Sekarang</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn btn-accent"
+                  style={{ padding: '3px 10px', fontSize: 11.5, background: '#10b981', borderColor: '#10b981' }}
+                  onClick={() => void installAppUpdate()}
+                >
+                  <RefreshCw size={12.5} />
+                  <span>Restart Sekarang</span>
+                </button>
+                {autoRestartCountdown !== null && (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    style={{ padding: '3px 8px', fontSize: 11 }}
+                    onClick={() => setAutoRestartPostponed(true)}
+                    title="Tunda restart otomatis — pembaruan tetap akan dipasang otomatis saat Anda menutup HMW Studio"
+                  >
+                    <span>Tunda</span>
+                  </button>
+                )}
+              </>
             )}
+            <button
+              type="button"
+              className="btn-ghost"
+              style={{
+                padding: '3px 8px',
+                fontSize: 11,
+                color: autoApplyUpdate ? '#4ade80' : 'var(--text-muted)'
+              }}
+              onClick={toggleAutoApplyUpdate}
+              title="Aktifkan/nonaktifkan restart & pemasangan otomatis setelah unduhan selesai"
+            >
+              <span>{autoApplyUpdate ? '⚡ Auto-Restart: ON' : 'Auto-Restart: OFF'}</span>
+            </button>
             <button
               type="button"
               className="btn-ghost"
