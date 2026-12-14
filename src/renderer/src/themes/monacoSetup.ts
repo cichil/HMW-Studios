@@ -4,7 +4,6 @@ import JsonWorker from 'monaco-editor/language/json/json.worker?worker';
 import CssWorker from 'monaco-editor/language/css/css.worker?worker';
 import HtmlWorker from 'monaco-editor/language/html/html.worker?worker';
 import TsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
-import { emmetHTML, emmetCSS, emmetJSX } from 'emmet-monaco-es';
 import type { RubleBundle, ThemeId } from '@shared/types';
 import { detectLanguageFromPathAndContent } from '@shared/webAssetAnalyzer';
 import { formatCodeByLanguage } from '../languages/codeFormatter';
@@ -43,8 +42,17 @@ export function getMonacoSuggestOptions(
   mode: EditorSuggestMode,
   editorKind: 'code' | 'sql' = 'code'
 ): monaco.editor.IEditorOptions {
+  const autoCloseDefaults: monaco.editor.IEditorOptions = {
+    autoClosingBrackets: 'always',
+    autoClosingQuotes: 'always',
+    autoClosingOvertype: 'always',
+    autoClosingDelete: 'always',
+    autoSurround: 'languageDefined'
+  };
+
   if (mode === 'manual') {
     return {
+      ...autoCloseDefaults,
       suggestOnTriggerCharacters: false,
       quickSuggestions: false,
       acceptSuggestionOnEnter: 'off',
@@ -53,6 +61,7 @@ export function getMonacoSuggestOptions(
       parameterHints: { enabled: false },
       inlineSuggest: { enabled: false },
       suggest: {
+        insertMode: 'insert',
         showWords: false,
         preview: false,
         snippetsPreventQuickSuggestions: true
@@ -62,20 +71,22 @@ export function getMonacoSuggestOptions(
 
   if (mode === 'full') {
     return {
+      ...autoCloseDefaults,
       suggestOnTriggerCharacters: true,
       quickSuggestions: {
         other: 'on',
         comments: 'off',
-        strings: 'on'
+        strings: 'off'
       },
-      quickSuggestionsDelay: 120,
-      acceptSuggestionOnEnter: 'smart',
+      quickSuggestionsDelay: 200,
+      acceptSuggestionOnEnter: 'off',
       acceptSuggestionOnCommitCharacter: false,
-      tabCompletion: 'on',
-      suggestSelection: 'recentlyUsedByPrefix',
+      tabCompletion: 'off',
+      suggestSelection: 'first',
       parameterHints: { enabled: true, cycle: false },
-      inlineSuggest: { enabled: editorKind === 'code' },
+      inlineSuggest: { enabled: false },
       suggest: {
+        insertMode: 'insert',
         showWords: editorKind !== 'sql',
         preview: false,
         snippetsPreventQuickSuggestions: true,
@@ -84,8 +95,9 @@ export function getMonacoSuggestOptions(
     };
   }
 
-  // Default: 'calm' (Santai — tidak mengganggu mengetik; Enter selalu baris baru, Tab / Klik terima saran)
+  // Default: 'calm' (Santai — tidak pernah mengganti source code otomatis; Enter selalu baris baru, hanya klik/pilih manual jika butuh)
   return {
+    ...autoCloseDefaults,
     suggestOnTriggerCharacters: true,
     quickSuggestions: {
       other: 'on',
@@ -95,12 +107,13 @@ export function getMonacoSuggestOptions(
     quickSuggestionsDelay: 320,
     acceptSuggestionOnEnter: 'off',
     acceptSuggestionOnCommitCharacter: false,
-    tabCompletion: 'on',
-    suggestSelection: 'recentlyUsedByPrefix',
+    tabCompletion: 'off',
+    suggestSelection: 'first',
     parameterHints: { enabled: true, cycle: false },
-    inlineSuggest: { enabled: editorKind === 'code' },
+    inlineSuggest: { enabled: false },
     suggest: {
-      showWords: editorKind !== 'sql',
+      insertMode: 'insert',
+      showWords: false,
       preview: false,
       snippetsPreventQuickSuggestions: true,
       filterGraceful: true
@@ -108,8 +121,9 @@ export function getMonacoSuggestOptions(
   };
 }
 
-export function setGhostTextEnabledFlag(enabled: boolean): void {
-  ghostTextEnabledFlag = enabled;
+export function setGhostTextEnabledFlag(_enabled: boolean): void {
+  // Ghost-Text inline auto-replace dinonaktifkan agar tidak pernah menyisipkan/mengganti kode otomatis saat mengetik
+  ghostTextEnabledFlag = false;
 }
 
 export function ensureMonacoInitialized(): void {
@@ -164,8 +178,8 @@ export function ensureMonacoInitialized(): void {
     }
   });
 
-  // Enable full TypeScript / ESNext + DOM + JSX IntelliSense & Diagnostics
-  monaco.typescript.typescriptDefaults.setEagerModelSync(true);
+  // Enable full TypeScript / ESNext + DOM + JSX IntelliSense & Diagnostics (lazy sync for fast startup & typing)
+  monaco.typescript.typescriptDefaults.setEagerModelSync(false);
   monaco.typescript.typescriptDefaults.setCompilerOptions({
     target: monaco.typescript.ScriptTarget.ESNext,
     module: monaco.typescript.ModuleKind.ESNext,
@@ -177,7 +191,7 @@ export function ensureMonacoInitialized(): void {
     strict: true
   });
 
-  monaco.typescript.javascriptDefaults.setEagerModelSync(true);
+  monaco.typescript.javascriptDefaults.setEagerModelSync(false);
   monaco.typescript.javascriptDefaults.setDiagnosticsOptions({
     noSemanticValidation: false,
     noSyntaxValidation: false
@@ -209,10 +223,53 @@ export function ensureMonacoInitialized(): void {
   monaco.css.scssDefaults.setOptions(cssDiagOpts);
   monaco.css.lessDefaults.setOptions(cssDiagOpts);
 
-  // Register Emmet abbreviations (HTML + PHP templates, CSS/SCSS/LESS, JSX/TSX)
-  emmetHTML(monaco, ['html', 'php']);
-  emmetCSS(monaco, ['css', 'scss', 'less']);
-  emmetJSX(monaco, ['javascript', 'typescript']);
+  // Emmet auto-expand sengaja dimatikan agar tidak pernah mengganti kata/kode secara tiba-tiba di editor
+
+  // Lengkapi konfigurasi bahasa PHP agar kurung, kurawal, siku, kutip, backtick SQL, & indentasi Enter antar-tag HTML bekerja mulus
+  monaco.languages.setLanguageConfiguration('php', {
+    wordPattern:
+      /(-?\d*\.\d\w*)|([^`~!@#%^&*()\-=+[{\]}\\|;:'",.<>/?\s]+)/g,
+    comments: {
+      lineComment: '//',
+      blockComment: ['/*', '*/']
+    },
+    brackets: [
+      ['{', '}'],
+      ['[', ']'],
+      ['(', ')']
+    ],
+    autoClosingPairs: [
+      { open: '{', close: '}', notIn: ['comment'] },
+      { open: '[', close: ']', notIn: ['comment'] },
+      { open: '(', close: ')', notIn: ['comment'] },
+      { open: '"', close: '"', notIn: ['string', 'comment'] },
+      { open: "'", close: "'", notIn: ['string', 'comment'] },
+      { open: '`', close: '`', notIn: ['comment'] },
+      { open: '<!--', close: '-->', notIn: ['comment', 'string'] }
+    ],
+    surroundingPairs: [
+      { open: '{', close: '}' },
+      { open: '[', close: ']' },
+      { open: '(', close: ')' },
+      { open: '"', close: '"' },
+      { open: "'", close: "'" },
+      { open: '`', close: '`' },
+      { open: '<', close: '>' }
+    ],
+    onEnterRules: [
+      {
+        beforeText: /<([_:\w][_:\w-.\d]*)(?:\s+[^<>]*)?>$/i,
+        afterText: /^<\/([_:\w][_:\w-.\d]*)\s*>/i,
+        action: { indentAction: monaco.languages.IndentAction.IndentOutdent }
+      }
+    ],
+    folding: {
+      markers: {
+        start: /^\s*(#|\/\/)region\b/,
+        end: /^\s*(#|\/\/)endregion\b/
+      }
+    }
+  });
 
   // Register full PHP 8 + SQL + Wisanggeni + Laravel IntelliSense
   registerPhpIntelliSense();
@@ -247,90 +304,8 @@ export function ensureMonacoInitialized(): void {
     });
   }
 
-  // Register Google Gemini AI Ghost-Text Inline Completions (#6)
-  const ghostLanguages = [
-    'php',
-    'sql',
-    'javascript',
-    'typescript',
-    'html',
-    'css',
-    'scss',
-    'less'
-  ];
-  for (const gLang of ghostLanguages) {
-    monaco.languages.registerInlineCompletionsProvider(gLang, {
-      provideInlineCompletions: async (model, position, _context, token) => {
-        if (!ghostTextEnabledFlag || token.isCancellationRequested) {
-          return { items: [] };
-        }
-
-        const currentLine = model.getLineContent(position.lineNumber);
-        const beforeCursorOnLine = currentLine.slice(0, position.column - 1);
-        if (beforeCursorOnLine.trim().length < 2 && position.lineNumber <= 1) {
-          return { items: [] };
-        }
-
-        const survivedDebounce = await new Promise<boolean>((resolve) => {
-          const timer = setTimeout(() => resolve(true), 780);
-          const sub = token.onCancellationRequested(() => {
-            clearTimeout(timer);
-            sub.dispose();
-            resolve(false);
-          });
-        });
-
-        if (!survivedDebounce || token.isCancellationRequested || model.isDisposed()) {
-          return { items: [] };
-        }
-
-        const startLine = Math.max(1, position.lineNumber - 55);
-        const endLine = Math.min(model.getLineCount(), position.lineNumber + 20);
-        const prefix = model.getValueInRange({
-          startLineNumber: startLine,
-          startColumn: 1,
-          endLineNumber: position.lineNumber,
-          endColumn: position.column
-        });
-        const suffix = model.getValueInRange({
-          startLineNumber: position.lineNumber,
-          startColumn: position.column,
-          endLineNumber: endLine,
-          endColumn: model.getLineMaxColumn(endLine)
-        });
-
-        try {
-          const suggestion = await window.aptana.ai.inlineCompletion({
-            prefix,
-            suffix,
-            language: gLang,
-            fileName: model.uri.path || `buffer.${gLang}`
-          });
-
-          if (!suggestion || token.isCancellationRequested) {
-            return { items: [] };
-          }
-
-          return {
-            items: [
-              {
-                insertText: suggestion,
-                range: new monaco.Range(
-                  position.lineNumber,
-                  position.column,
-                  position.lineNumber,
-                  position.column
-                )
-              }
-            ]
-          };
-        } catch {
-          return { items: [] };
-        }
-      },
-      disposeInlineCompletions: () => {}
-    });
-  }
+  // Ghost-Text Inline Completions tidak didaftarkan agar tidak pernah menyisipkan rekomendasi langsung ke dalam source code
+  void ghostTextEnabledFlag;
 }
 
 export function applyMonacoTheme(theme: ThemeId): void {

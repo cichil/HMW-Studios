@@ -1409,7 +1409,19 @@ function looksLikeLaravelBuffer(source: string, title: string): boolean {
   return false;
 }
 
+const MAX_PHP_ANALYSIS_CACHE = 24;
+const phpAnalysisCache = new Map<
+  string,
+  { source: string; isLaravelProj: boolean; result: AnalyzedPhpBuffer }
+>();
+
 function analyzePhpSource(source: string, title = 'current'): AnalyzedPhpBuffer {
+  const cacheKey = `${title}::${source.length}`;
+  const hit = phpAnalysisCache.get(cacheKey);
+  if (hit && hit.source === source && hit.isLaravelProj === isActiveLaravelProject) {
+    return hit.result;
+  }
+
   const variables = new Map<string, string>();
   const functions: PhpFunctionMeta[] = [];
   const classes: PhpClassMeta[] = [];
@@ -1685,7 +1697,7 @@ function analyzePhpSource(source: string, title = 'current'): AnalyzedPhpBuffer 
     }
   }
 
-  return {
+  const analyzedResult: AnalyzedPhpBuffer = {
     variables,
     functions,
     classes,
@@ -1693,6 +1705,18 @@ function analyzePhpSource(source: string, title = 'current'): AnalyzedPhpBuffer 
     enclosingClassAtLine: (ln) =>
       classSpans.find((sp) => ln >= sp.start && ln <= sp.end)?.cls ?? null
   };
+
+  if (phpAnalysisCache.size >= MAX_PHP_ANALYSIS_CACHE) {
+    const oldestKey = phpAnalysisCache.keys().next().value;
+    if (oldestKey !== undefined) phpAnalysisCache.delete(oldestKey);
+  }
+  phpAnalysisCache.set(cacheKey, {
+    source,
+    isLaravelProj: isActiveLaravelProject,
+    result: analyzedResult
+  });
+
+  return analyzedResult;
 }
 
 function collectCombinedContext(model: monaco.editor.ITextModel) {
@@ -2100,7 +2124,6 @@ export function registerPhpIntelliSense(): void {
     provideCompletionItems(model, position, context) {
       const lineContent = model.getLineContent(position.lineNumber);
       const linePrefix = lineContent.slice(0, position.column - 1);
-      const ctx = collectCombinedContext(model);
 
       // A. Pembuka Tag PHP (<?php / <?=)
       const openTagMatch = linePrefix.match(/<\?([A-Za-z]*)$/);
@@ -2136,7 +2159,7 @@ export function registerPhpIntelliSense(): void {
       }
 
       // A1-Web: Jika kursor berada di luar tag `<?php ... ?>` dan bukan ekspresi Blade `{{ ... }}` / `@directive(...)`,
-      // serahkan autocomplete sepenuhnya ke Web IntelliSense (<script> JS, <style> CSS, class="...", style="...") & Emmet HTML!
+      // keluar cepat tanpa mem-parsing seluruh simbol PHP!
       const webWindowBefore = model.getValueInRange({
         startLineNumber: Math.max(1, position.lineNumber - 150),
         startColumn: 1,
@@ -2154,6 +2177,8 @@ export function registerPhpIntelliSense(): void {
           return { suggestions: [] };
         }
       }
+
+      const ctx = collectCombinedContext(model);
 
       // A1. Blade Directives (@extends, @section, @foreach, @csrf, @error, @vite, dll.)
       const bladeDirMatch = linePrefix.match(/(?:^|[\s>({])(@[A-Za-z]*)$/);

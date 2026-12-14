@@ -1129,7 +1129,7 @@ export const useIdeStore = create<IdeState>((set, get) => ({
   },
   appUpdateState: {
     phase: 'idle',
-    currentVersion: '4.0.4',
+    currentVersion: '4.0.5',
     canAutoInstall: false
   },
   updateBannerDismissed: false,
@@ -2583,8 +2583,15 @@ export const useIdeStore = create<IdeState>((set, get) => ({
       state.showToast('Tab Diff tidak dapat diformat otomatis.');
       return;
     }
-    const formatted = formatCodeByLanguage(tab.content, tab.language);
-    if (formatted === tab.content) {
+    const preferredPane =
+      state.splitEditorOpen && state.focusedPane === 'secondary' ? 'secondary' : 'primary';
+    const liveContent =
+      liveTabBufferReaders.get(`${preferredPane}:${targetId}`)?.() ??
+      liveTabBufferReaders.get(`primary:${targetId}`)?.() ??
+      liveTabBufferReaders.get(`secondary:${targetId}`)?.() ??
+      tab.content;
+    const formatted = formatCodeByLanguage(liveContent, tab.language);
+    if (formatted === liveContent) {
       state.showToast(`Kode ${tab.title} sudah rapi.`);
       return;
     }
@@ -3050,12 +3057,21 @@ export const useIdeStore = create<IdeState>((set, get) => ({
         get().clearIslandActivity();
       }
 
-      // Otomatis indeks daftar file + simbol PHP/JS/CSS/SQL Server Remote di latar belakang sekali terkoneksi!
-      if (!get().remoteFilesIndexByConn[id]?.length) {
-        void get().refreshRemoteFilesIndex(id, false);
-      }
-      if (!get().remoteIntelSummaryByConn[id]) {
-        void get().refreshRemoteWorkspaceIntel(id, false);
+      // Jadwalkan indeks latar belakang dengan jeda tenang agar klik buka/edit file remote pertama mendapat 100% prioritas koneksi!
+      if (!get().remoteFilesIndexByConn[id]?.length || !get().remoteIntelSummaryByConn[id]) {
+        setTimeout(() => {
+          const stNow = get();
+          if (stNow.selectedConnectionId !== id || stNow.openingFileStatus) return;
+          if (!stNow.remoteFilesIndexByConn[id]?.length) {
+            void stNow.refreshRemoteFilesIndex(id, false).then(() => {
+              if (!get().remoteIntelSummaryByConn[id]) {
+                void get().refreshRemoteWorkspaceIntel(id, false);
+              }
+            });
+          } else if (!stNow.remoteIntelSummaryByConn[id]) {
+            void stNow.refreshRemoteWorkspaceIntel(id, false);
+          }
+        }, 1600);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -3874,6 +3890,9 @@ export const useIdeStore = create<IdeState>((set, get) => ({
             }
           }));
         }
+        // Gunakan cache disk secara instan tanpa membebani koneksi SFTP saat pengguna membuka/mengedit file!
+        // Pengguna tetap bisa klik badge "☁ Indeks Remote" di Status Bar kapan saja untuk pindai ulang (`force = true`).
+        return;
       }
     }
 

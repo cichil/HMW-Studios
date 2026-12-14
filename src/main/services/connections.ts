@@ -970,17 +970,17 @@ export class ConnectionManager {
       }
     }
 
-    // 2. Concurrent Breadth-First SFTP/FTPS/FTP/Local Directory Walker Fallback
+    // 2. Yielding Breadth-First SFTP/FTPS/FTP/Local Directory Walker Fallback
+    // (Melepas lock `withDriver` di setiap batch kecil agar klik buka/simpan file remote pengguna tidak pernah mengantre!)
     const items: RemoteFileIndexItem[] = [];
+    let frontier: Array<{ subDir: string; depth: number }> = [{ subDir: startSub, depth: 0 }];
 
-    const walked = await this.withDriver(id, async (driver) => {
-      let frontier: Array<{ subDir: string; depth: number }> = [{ subDir: startSub, depth: 0 }];
+    while (frontier.length > 0 && items.length < safeLimit) {
+      const batch = frontier.slice(0, 4);
+      frontier = frontier.slice(4);
 
-      while (frontier.length > 0 && items.length < safeLimit) {
-        const batch = frontier.slice(0, 6);
-        frontier = frontier.slice(6);
-
-        const batchResults = await Promise.all(
+      const batchResults = await this.withDriver(id, async (driver) =>
+        Promise.all(
           batch.map(async (current) => {
             if (current.depth > 9) return [] as Array<{ entry: RemoteEntry; nextDepth: number }>;
             try {
@@ -990,28 +990,32 @@ export class ConnectionManager {
               return [] as Array<{ entry: RemoteEntry; nextDepth: number }>;
             }
           })
-        );
+        )
+      );
 
-        for (const group of batchResults) {
-          for (const { entry, nextDepth } of group) {
-            if (items.length >= safeLimit) break;
-            if (entry.isDirectory) {
-              if (SKIP_DIRS.has(entry.name.toLowerCase())) continue;
-              frontier.push({ subDir: entry.relativePath, depth: nextDepth });
-            } else {
-              items.push({
-                name: entry.name,
-                relativePath: entry.relativePath,
-                size: entry.size,
-                mtimeMs: entry.mtimeMs
-              });
-            }
+      for (const group of batchResults) {
+        for (const { entry, nextDepth } of group) {
+          if (items.length >= safeLimit) break;
+          if (entry.isDirectory) {
+            if (SKIP_DIRS.has(entry.name.toLowerCase())) continue;
+            frontier.push({ subDir: entry.relativePath, depth: nextDepth });
+          } else {
+            items.push({
+              name: entry.name,
+              relativePath: entry.relativePath,
+              size: entry.size,
+              mtimeMs: entry.mtimeMs
+            });
           }
         }
       }
 
-      return items;
-    });
+      if (frontier.length > 0 && items.length < safeLimit) {
+        await new Promise<void>((r) => setImmediate(r));
+      }
+    }
+
+    const walked = items;
 
     if (!startSub && walked.length > 0) {
       await this.saveRemoteFilesCache(id, walked);
@@ -1160,17 +1164,23 @@ export class ConnectionManager {
         candidates.push(item);
       }
 
-      const toRead = candidates.slice(0, Math.min(safeMaxFiles, 110));
-      await this.withDriver(id, async (driver) => {
-        for (const item of toRead) {
-          try {
-            const content = await driver.readFileText(item.relativePath);
-            collectedFiles.push({ relPath: item.relativePath, content });
-          } catch {
-            // Skip unreadable file
+      const toRead = candidates.slice(0, Math.min(safeMaxFiles, 80));
+      for (let offset = 0; offset < toRead.length; offset += 3) {
+        const slice = toRead.slice(offset, offset + 3);
+        await this.withDriver(id, async (driver) => {
+          for (const item of slice) {
+            try {
+              const content = await driver.readFileText(item.relativePath);
+              collectedFiles.push({ relPath: item.relativePath, content });
+            } catch {
+              // Skip unreadable file
+            }
           }
+        });
+        if (offset + 3 < toRead.length) {
+          await new Promise<void>((r) => setImmediate(r));
         }
-      });
+      }
     }
 
     // 3. Parse PHP Symbols, Web (JS/CSS/HTML) Symbols, & Learned SQL JOINs

@@ -37,6 +37,10 @@ import {
   inspectPhpFileDependencies,
   type PhpFileDependencyReport
 } from '@shared/moduleCompanion';
+import {
+  detectAutoCloseHtmlTag,
+  detectAutoCloseNestedQuote
+} from '@shared/htmlAutoCloseTag';
 import { ensureMonacoInitialized, getMonacoSuggestOptions, monaco } from '../themes/monacoSetup';
 import { applySqlAndSecurityDiagnosticsToModel } from '../languages/phpIntelliSense';
 import {
@@ -110,6 +114,7 @@ const MonacoCodeEditorView: React.FC<{
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const decorationsRef = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
   const blameDecRef = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
+  const lastEmittedContentRef = useRef<string>(tab.content);
   const activeTabRef = useRef<EditorTab>(tab);
   activeTabRef.current = tab;
 
@@ -156,7 +161,8 @@ const MonacoCodeEditorView: React.FC<{
     });
 
     let phpLintTimer: ReturnType<typeof setTimeout> | null = null;
-    const schedulePhpLint = (code: string): void => {
+    let phpLintSeq = 0;
+    const schedulePhpLint = (): void => {
       const lowerPath = (activeTabRef.current.filePath || activeTabRef.current.title || '').toLowerCase();
       if (activeTabRef.current.language !== 'php' || lowerPath.endsWith('.blade.php')) {
         setTabPhpDiagnostics(activeTabRef.current.id, []);
@@ -167,10 +173,15 @@ const MonacoCodeEditorView: React.FC<{
         return;
       }
       if (phpLintTimer) clearTimeout(phpLintTimer);
+      const mySeq = ++phpLintSeq;
       phpLintTimer = setTimeout(() => {
+        const mdlNow = editor.getModel();
+        if (!mdlNow || mdlNow.isDisposed()) return;
+        const codeNow = mdlNow.getValue();
         void window.aptana.php
-          .lint(code)
+          .lint(codeNow)
           .then((res) => {
+            if (mySeq !== phpLintSeq) return;
             setTabPhpDiagnostics(activeTabRef.current.id, res.diagnostics);
             const mdl = editor.getModel();
             if (!mdl || mdl.isDisposed()) return;
@@ -190,7 +201,7 @@ const MonacoCodeEditorView: React.FC<{
           .catch(() => {
             // Ignore background lint errors
           });
-      }, 350);
+      }, 650);
     };
 
     let sqlSchemaLintTimer: ReturnType<typeof setTimeout> | null = null;
@@ -212,11 +223,11 @@ const MonacoCodeEditorView: React.FC<{
         if (liveLang === 'php' || liveLang === 'sql') {
           applySqlAndSecurityDiagnosticsToModel(liveMdl, liveLang);
         }
-      }, 220);
+      }, 450);
     };
 
     if (tab.language === 'php') {
-      schedulePhpLint(tab.content);
+      schedulePhpLint();
     }
     if (tab.language === 'php' || tab.language === 'sql') {
       const initMdl = editor.getModel();
@@ -541,23 +552,127 @@ const MonacoCodeEditorView: React.FC<{
       editor.revealLineInCenter(tab.cursorLine);
     }
 
-    const subChange = editor.onDidChangeModelContent(() => {
-      const val = editor.getValue();
+    let applyingAutoPair = false;
+    let contentSyncTimer: ReturnType<typeof setTimeout> | null = null;
+    let cursorSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const flushContentToStore = (): void => {
+      const mdl = editor.getModel();
+      if (!mdl || mdl.isDisposed()) return;
+      const val = mdl.getValue();
+      lastEmittedContentRef.current = val;
       if (val !== activeTabRef.current.content) {
         updateTabContent(activeTabRef.current.id, val);
       }
-      schedulePhpLint(val);
+    };
+
+    const subChange = editor.onDidChangeModelContent((e) => {
+      // 1. Auto-close tag HTML (`<td>` -> `<td>|</td>`) & kutip bersarang (`"WHERE kd='|'"`) tanpa lag
+      if (!applyingAutoPair && !e.isUndoing && !e.isRedoing && e.changes.length === 1) {
+        const chg = e.changes[0];
+        const mdl = editor.getModel();
+        const curLang = activeTabRef.current.language;
+        if (mdl && !mdl.isDisposed() && chg.rangeLength === 0) {
+          const lineNum = chg.range.startLineNumber;
+          if (
+            chg.text === '>' &&
+            (curLang === 'php' ||
+              curLang === 'html' ||
+              curLang === 'javascript' ||
+              curLang === 'typescript' ||
+              curLang === 'xml')
+          ) {
+            const colAfterGt = chg.range.startColumn + 1;
+            const beforeWindow = mdl.getValueInRange({
+              startLineNumber: Math.max(1, lineNum - 12),
+              startColumn: 1,
+              endLineNumber: lineNum,
+              endColumn: colAfterGt
+            });
+            const afterOnLine = mdl.getValueInRange({
+              startLineNumber: lineNum,
+              startColumn: colAfterGt,
+              endLineNumber: lineNum,
+              endColumn: mdl.getLineMaxColumn(lineNum)
+            });
+            const closeTag = detectAutoCloseHtmlTag(beforeWindow, afterOnLine);
+            if (closeTag) {
+              applyingAutoPair = true;
+              try {
+                editor.executeEdits('hmw-auto-close-tag', [
+                  {
+                    range: new monaco.Range(lineNum, colAfterGt, lineNum, colAfterGt),
+                    text: `</${closeTag}>`,
+                    forceMoveMarkers: false
+                  }
+                ]);
+                editor.setPosition({ lineNumber: lineNum, column: colAfterGt });
+              } finally {
+                applyingAutoPair = false;
+              }
+            }
+          } else if (chg.text === "'" || chg.text === '"') {
+            const colAfterQuote = chg.range.startColumn + 1;
+            const fullLine = mdl.getLineContent(lineNum);
+            const closeQuote = detectAutoCloseNestedQuote(
+              fullLine.slice(0, colAfterQuote - 1),
+              fullLine.slice(colAfterQuote - 1)
+            );
+            if (closeQuote) {
+              applyingAutoPair = true;
+              try {
+                editor.executeEdits('hmw-auto-close-quote', [
+                  {
+                    range: new monaco.Range(lineNum, colAfterQuote, lineNum, colAfterQuote),
+                    text: closeQuote,
+                    forceMoveMarkers: false
+                  }
+                ]);
+                editor.setPosition({ lineNumber: lineNum, column: colAfterQuote });
+              } finally {
+                applyingAutoPair = false;
+              }
+            }
+          }
+        }
+      }
+
+      // 2. Hindari re-render seluruh React app setiap ketikan huruf!
+      // Hanya sinkronkan instan pada ketikan pertama (agar titik dirty `●` menyala), lalu debounce 420ms selama mengetik cepat.
+      const wasClean = activeTabRef.current.content === activeTabRef.current.savedContent;
+      if (wasClean) {
+        flushContentToStore();
+      } else {
+        if (contentSyncTimer) clearTimeout(contentSyncTimer);
+        contentSyncTimer = setTimeout(() => {
+          contentSyncTimer = null;
+          flushContentToStore();
+        }, 420);
+      }
+
+      schedulePhpLint();
       scheduleSqlSchemaLint();
     });
 
     const subCursor = editor.onDidChangeCursorPosition((e) => {
-      updateTabCursor(activeTabRef.current.id, e.position.lineNumber, e.position.column);
-      scheduleInlineBlame(e.position.lineNumber);
+      if (cursorSyncTimer) clearTimeout(cursorSyncTimer);
+      const ln = e.position.lineNumber;
+      const col = e.position.column;
+      cursorSyncTimer = setTimeout(() => {
+        cursorSyncTimer = null;
+        updateTabCursor(activeTabRef.current.id, ln, col);
+      }, 180);
+      scheduleInlineBlame(ln);
     });
 
     editorRef.current = editor;
 
     return () => {
+      if (contentSyncTimer) {
+        clearTimeout(contentSyncTimer);
+        flushContentToStore();
+      }
+      if (cursorSyncTimer) clearTimeout(cursorSyncTimer);
       if (phpLintTimer) clearTimeout(phpLintTimer);
       if (sqlSchemaLintTimer) clearTimeout(sqlSchemaLintTimer);
       if (blameTimer) clearTimeout(blameTimer);
@@ -652,13 +767,27 @@ const MonacoCodeEditorView: React.FC<{
     }
 
     dec.set(nextDecorations);
-  }, [bookmarks, xdebugBreakpoints, xdebugState.status, xdebugState.pausedFile, xdebugState.pausedLine, tab]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    bookmarks,
+    xdebugBreakpoints,
+    xdebugState.status,
+    xdebugState.pausedFile,
+    xdebugState.pausedLine,
+    tab.id,
+    tab.filePath,
+    tab.relativePath,
+    tab.remoteConnectionId
+  ]);
 
   useEffect(() => {
+    // Abaikan jika perubahan `tab.content` berasal dari ketikan editor ini sendiri (nol alokasi `editor.getValue()`)
+    if (tab.content === lastEmittedContentRef.current) return;
     const editor = editorRef.current;
     if (!editor) return;
     const model = editor.getModel();
     if (model && !model.isDisposed() && editor.getValue() !== tab.content) {
+      lastEmittedContentRef.current = tab.content;
       const pos = editor.getPosition();
       editor.pushUndoStop();
       model.pushEditOperations(
@@ -952,9 +1081,22 @@ export const EditorArea: React.FC = () => {
       activeTab.remoteConnectionId &&
       !remoteFilesIndexByConn[activeTab.remoteConnectionId]?.length
     ) {
-      void refreshRemoteFilesIndex(activeTab.remoteConnectionId, false);
+      const connId = activeTab.remoteConnectionId;
+      const t = setTimeout(() => {
+        void refreshRemoteFilesIndex(connId, false);
+      }, 2200);
+      return () => clearTimeout(t);
     }
+    return undefined;
   }, [activeTab?.id, activeTab?.kind, activeTab?.remoteConnectionId, remoteFilesIndexByConn, refreshRemoteFilesIndex]);
+
+  const tabsPathSignature = useMemo(
+    () =>
+      tabs
+        .map((t) => `${t.id}:${t.kind}:${t.remoteConnectionId ?? ''}:${t.relativePath}`)
+        .join('\n'),
+    [tabs]
+  );
 
   const moduleCompanions = useMemo(() => {
     if (!activeTab || activeTab.kind !== 'code') return [];
@@ -971,14 +1113,19 @@ export const EditorArea: React.FC = () => {
       activeTab.remoteConnectionId ? 'remote' : 'local',
       candidates
     );
+    // Hanya hitung ulang ketika tab dibuka/ditutup/ganti file atau daftar indeks berubah — BUKAN setiap ketikan!
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    activeTab,
+    activeTab?.id,
+    activeTab?.kind,
+    activeTab?.relativePath,
+    activeTab?.remoteConnectionId,
     fileTree,
     connections,
     selectedConnectionId,
     remoteEntries,
     remoteFilesIndexByConn,
-    tabs
+    tabsPathSignature
   ]);
 
   const [phpFileDeps, setPhpFileDeps] = useState<PhpFileDependencyReport | null>(null);
@@ -1018,19 +1165,17 @@ export const EditorArea: React.FC = () => {
     }
     const reqId = ++analysisReqSeqRef.current;
     const worker = analysisWorkerRef.current;
-    if (worker && activeTab.content.length > 4096) {
-      const timer = setTimeout(() => {
+    const timer = setTimeout(() => {
+      if (worker && activeTab.content.length > 4096) {
         worker.postMessage({
           reqId,
           tabId: activeTab.id,
           code: activeTab.content
         });
-      }, 260);
-      return () => clearTimeout(timer);
-    }
-    const timer = setTimeout(() => {
-      setPhpFileDeps(inspectPhpFileDependencies(activeTab.content));
-    }, 120);
+      } else {
+        setPhpFileDeps(inspectPhpFileDependencies(activeTab.content));
+      }
+    }, 850);
     return () => clearTimeout(timer);
   }, [activeTab?.id, activeTab?.kind, activeTab?.language, activeTab?.content]);
 

@@ -76,6 +76,24 @@ export function hydrateRemoteIndexedAssetPaths(relativePaths: string[]): void {
   };
 }
 
+const MAX_WEB_SYMBOL_CACHE = 24;
+const webBufferSymbolCache = new Map<string, { content: string; catalog: WebSymbolCatalog }>();
+
+function getCachedWebSymbols(content: string, label: string, uriOrPath: string): WebSymbolCatalog {
+  const key = `${uriOrPath}::${content.length}`;
+  const hit = webBufferSymbolCache.get(key);
+  if (hit && hit.content === content) {
+    return hit.catalog;
+  }
+  const catalog = extractWebSymbolsFromSource(content, label, uriOrPath);
+  if (webBufferSymbolCache.size >= MAX_WEB_SYMBOL_CACHE) {
+    const oldest = webBufferSymbolCache.keys().next().value;
+    if (oldest !== undefined) webBufferSymbolCache.delete(oldest);
+  }
+  webBufferSymbolCache.set(key, { content, catalog });
+  return catalog;
+}
+
 export function getCombinedWebCatalog(currentModel?: monaco.editor.ITextModel): WebSymbolCatalog {
   const openBufs = openWebBuffersReader();
   const dynamicCatalogs: WebSymbolCatalog[] = [];
@@ -83,13 +101,13 @@ export function getCombinedWebCatalog(currentModel?: monaco.editor.ITextModel): 
   if (currentModel && !currentModel.isDisposed()) {
     const uriPath = currentModel.uri?.path || 'active';
     dynamicCatalogs.push(
-      extractWebSymbolsFromSource(currentModel.getValue(), uriPath, uriPath)
+      getCachedWebSymbols(currentModel.getValue(), uriPath, uriPath)
     );
   }
 
   for (const buf of openBufs) {
     dynamicCatalogs.push(
-      extractWebSymbolsFromSource(buf.content, buf.title, buf.uriOrPath)
+      getCachedWebSymbols(buf.content, buf.title, buf.uriOrPath)
     );
   }
 

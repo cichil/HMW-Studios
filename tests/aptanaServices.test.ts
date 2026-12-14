@@ -85,6 +85,10 @@ import {
   pickWindowsReleaseDownloadUrl
 } from '../src/shared/appUpdaterHelpers';
 import {
+  detectAutoCloseHtmlTag,
+  detectAutoCloseNestedQuote
+} from '../src/shared/htmlAutoCloseTag';
+import {
   decryptWorkspaceBundle,
   encryptWorkspaceBundle
 } from '../src/main/services/workspaceBundleCrypto';
@@ -4342,5 +4346,44 @@ $sql = "select * from keluhan "
     await expect(
       connMgr.duplicateRemoteEntry(prof.id, 'modul/jabatan', true, 'jabatan_baru')
     ).rejects.toThrow(/sudah ada/i);
+  });
+
+  it('Auto-Close HTML Tag (<td> -> </td>) & Nested Quotes bekerja akurat tanpa Emmet/Ghost-Text auto-replace yang mengganggu', async () => {
+    // 1. Tag pembuka HTML/Blade/PHP-string otomatis menghasilkan nama tag penutup
+    expect(detectAutoCloseHtmlTag('<tr><td>', '')).toBe('td');
+    expect(detectAutoCloseHtmlTag('<td class="text-right" data-id="<?= $id ?>">', '')).toBe('td');
+    expect(detectAutoCloseHtmlTag('$html .= "<tr><td>', '";')).toBe('td');
+    expect(detectAutoCloseHtmlTag('<x-alert type="info">', '')).toBe('x-alert');
+
+    // 2. Tidak menutup ulang jika sudah ada </td> di kanannya, atau void tag, atau self-closing, atau operator PHP
+    expect(detectAutoCloseHtmlTag('<td>', 'isi</td>')).toBeNull();
+    expect(detectAutoCloseHtmlTag('<br>', '')).toBeNull();
+    expect(detectAutoCloseHtmlTag('<input type="text" name="nip">', '')).toBeNull();
+    expect(detectAutoCloseHtmlTag('<img src="logo.png">', '')).toBeNull();
+    expect(detectAutoCloseHtmlTag('<div class="box" />', '')).toBeNull();
+    expect(detectAutoCloseHtmlTag('$row->', '')).toBeNull();
+    expect(detectAutoCloseHtmlTag("['nip' =>", '')).toBeNull();
+    expect(detectAutoCloseHtmlTag('<?php echo 1; ?>', '')).toBeNull();
+    expect(detectAutoCloseHtmlTag('if ($a < $b && $c >', ' 0)')).toBeNull();
+    expect(detectAutoCloseHtmlTag(' * @return array<string>', '')).toBeNull();
+
+    // 3. Kutip bersarang lawan jenis di dalam SQL / HTML string PHP
+    expect(detectAutoCloseNestedQuote('$sql = "SELECT * FROM pegawai WHERE nip = \'', '"')).toBe(
+      "'"
+    );
+    expect(detectAutoCloseNestedQuote('$sql = "SELECT * FROM pegawai WHERE nip = \'123\'', '"')).toBeNull();
+    expect(detectAutoCloseNestedQuote("echo '<td class=\"", "'>';")).toBe('"');
+    expect(detectAutoCloseNestedQuote('$msg = "don\'', '"')).toBeNull();
+
+    // 4. Pastikan Emmet & Ghost-Text inline auto-replace sudah dimatikan dan autoClosingQuotes/Brackets aktif
+    const monacoSetupSrc = await readFile(
+      join(process.cwd(), 'src', 'renderer', 'src', 'themes', 'monacoSetup.ts'),
+      'utf8'
+    );
+    expect(monacoSetupSrc).not.toContain('emmetHTML(');
+    expect(monacoSetupSrc).not.toContain('registerInlineCompletionsProvider');
+    expect(monacoSetupSrc).toContain("tabCompletion: 'off'");
+    expect(monacoSetupSrc).toContain("autoClosingQuotes: 'always'");
+    expect(monacoSetupSrc).toContain("autoClosingBrackets: 'always'");
   });
 });

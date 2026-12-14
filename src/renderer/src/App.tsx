@@ -378,28 +378,32 @@ export const App: React.FC = () => {
             ? `🔺 Laravel`
             : null;
 
-    void window.aptana.island
-      .pushSnapshot({
-        mode: desktopIslandMode,
-        theme,
-        projectName: activeProject?.name ?? (workspacePath ? workspacePath.split(/[/\\]/).pop() ?? null : null),
-        connectionName: activeConn?.name ?? null,
-        connectionProtocol: activeConn?.protocol ?? null,
-        connectionStatus: remoteConnectionStatus,
-        connectionError: remoteConnectionError,
-        keepSynchronized: Boolean(activeConn?.keepSynchronized),
-        dirtyCount,
-        phpErrorCount,
-        firstPhpError,
-        gitBranch: gitStatus?.isRepo ? gitStatus.branch : null,
-        gitChangeCount: gitStatus?.isRepo ? gitStatus.changes.length : 0,
-        previewRunning: previewState.running,
-        previewPort: previewState.port,
-        previewUrl: previewState.url,
-        frameworkBadge,
-        activeActivity: islandActivity
-      })
-      .catch(() => {});
+    const snapTimer = setTimeout(() => {
+      void window.aptana.island
+        .pushSnapshot({
+          mode: desktopIslandMode,
+          theme,
+          projectName:
+            activeProject?.name ?? (workspacePath ? workspacePath.split(/[/\\]/).pop() ?? null : null),
+          connectionName: activeConn?.name ?? null,
+          connectionProtocol: activeConn?.protocol ?? null,
+          connectionStatus: remoteConnectionStatus,
+          connectionError: remoteConnectionError,
+          keepSynchronized: Boolean(activeConn?.keepSynchronized),
+          dirtyCount,
+          phpErrorCount,
+          firstPhpError,
+          gitBranch: gitStatus?.isRepo ? gitStatus.branch : null,
+          gitChangeCount: gitStatus?.isRepo ? gitStatus.changes.length : 0,
+          previewRunning: previewState.running,
+          previewPort: previewState.port,
+          previewUrl: previewState.url,
+          frameworkBadge,
+          activeActivity: islandActivity
+        })
+        .catch(() => {});
+    }, 260);
+    return () => clearTimeout(snapTimer);
   }, [
     desktopIslandMode,
     theme,
